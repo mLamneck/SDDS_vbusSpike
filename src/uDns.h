@@ -3,7 +3,6 @@
 
 #include "uCommThread.h"
 #include "uVbusProtocol.h"
-#include "uObjectPool.h"
 
 template <class TprotStream>
 class Tdns{

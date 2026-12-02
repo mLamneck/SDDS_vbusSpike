@@ -136,7 +136,7 @@ class Tconnections : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_
 	private:
 		typedef typename TprotStream::t_prot_port Tport;
 		typedef typename TprotStream::t_prot_addr Taddr;
-		typedef TobjectPool<Tconnection,MAX_PORT> Connections;
+		typedef sdds::TobjectPool<Tconnection,MAX_PORT> Connections;
 
 		Connections Fconnections;
 

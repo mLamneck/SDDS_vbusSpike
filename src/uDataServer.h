@@ -3,7 +3,6 @@
 
 #include "uCommThread.h"
 #include "uVbusProtocol.h"
-#include "uObjectPool.h"
 #include "uConnections.h"
 
 template <class TprotStream>
