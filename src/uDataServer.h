@@ -300,7 +300,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 					 * at the moment we only partially handle strings. We have to implement
 					 * generic array interface first in uTypedef.h in order to do it right.
 					 */
-					Tstring* d = static_cast<Tstring*>(l.result());
+					TstringBase* d = static_cast<TstringBase*>(l.result());
 					if (d->readonly()) return;
 					TpathEntry arrayLen;
 					if (!_msg.readVal(arrayLen)) return;
@@ -475,7 +475,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 				return builLinkDataMsgStruct(_msg,_conn,_currIdx,_lastIdx,_msgCnt,static_cast<Tstruct*>(observedObj)->value());
 			}
 			else if (observedObj->type() == sdds::Ttype::STRING) {
-				Tstring* str = static_cast<Tstring*>(observedObj);			
+				TstringBase* str = static_cast<TstringBase*>(observedObj);			
 
 				_msg.ctrl(TvbusProtocoll::ctrl_arrayFlag);
 				//special treatment for strings due to nullterminated strings in C we have to adjust things

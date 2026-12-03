@@ -448,13 +448,14 @@ class TmmsBootloaderDebug : public Tbootloader{
 		int parseStr(uint8_t* _out, const char* _in){
 			auto pEnd = _in + strlen(_in);
 			auto pOutStart = _out;
-			while (_in < pEnd) {
-				//_in += 2;
-				dtypes::string byteString(_in,_in+2);
-				uint8_t b = static_cast<uint8_t>(
-					stoi(byteString, nullptr, 16));
-				//Fps.writeByte(b);
-				*_out++ = b;
+			auto nibble = [](char _c) -> uint8_t {
+				if (_c >= '0' && _c <= '9') return static_cast<uint8_t>(_c - '0');
+				if (_c >= 'a' && _c <= 'f') return static_cast<uint8_t>(_c - 'a' + 10);
+				if (_c >= 'A' && _c <= 'F') return static_cast<uint8_t>(_c - 'A' + 10);
+				return 0;
+			};
+			while (_in + 1 < pEnd) {
+				*_out++ = static_cast<uint8_t>((nibble(_in[0]) << 4) | nibble(_in[1]));
 				_in+=3;
 			}
 			return _out - pOutStart;
