@@ -49,7 +49,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 		*/
 		bool writeEnums(TprotStream& _msg, TypeST& _typeST, TenumBase* en){
 			_msg.writeByte(0x01);			//typeId of enum = 0x01 on bus protocol
-			_msg.writeByte(en->option());
+			_msg.writeByte(en->option().raw());
 			if (_typeST.FtypeEnumIdx == 0){
 				_msg.writeString(en->name());
 			}
@@ -97,7 +97,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 					type = sdds::Ttype::STRUCT;
 				default:
 					_msg.writeVal(type);
-					_msg.writeVal(d->option());
+					_msg.writeVal(d->option().raw());
 					_msg.writeString(d->name());
 			}				
 			if (typeComplete){
@@ -171,13 +171,13 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 				return _msg.readOfs(2);
 
 			if (typeId == sdds::typeIds::time){
-				if (_val->readonly())
+				if (_val->option().readonly())
 					return _msg.readOfs(6);
 				return writeValueToStruct(_msg,static_cast<Ttime*>(_val));
 			}
 
 			auto valSize = _val->valSize();
-			if (_val->readonly())
+			if (_val->option().readonly())
 				return _msg.readOfs(valSize);
 			return _msg.readBytes(_val->pValue(),valSize);
 		}
@@ -220,7 +220,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 					_msg.writePathEntry(0);
 					Tdescr* d = l.result(); 
 					_msg.writeVal(d->typeId());
-					_msg.writeVal(d->option());
+					_msg.writeVal(d->option().raw());
 					_msg.writeString(d->name());
 					_msg.setSendPending();
 					break;
@@ -301,7 +301,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 					 * generic array interface first in uTypedef.h in order to do it right.
 					 */
 					TstringBase* d = static_cast<TstringBase*>(l.result());
-					if (d->readonly()) return;
+					if (d->option().readonly()) return;
 					TpathEntry arrayLen;
 					if (!_msg.readVal(arrayLen)) return;
 					if (arrayLen > 0 && _msg.bytesAvailableForRead() < 1) return;

@@ -89,7 +89,7 @@ namespace vbusSpike{
 				//set link to timed if at least one of the items has the limitUpdate flag set
 				auto d = l.firstItem();
 				while (d != nullptr && d != l.lastItem()){
-					if (d->limitUpdate()){
+					if (d->option().limitUpdate()){
 						_linkTime = sdds::TlinkTime::INT_100ms;
 						break;
 					}

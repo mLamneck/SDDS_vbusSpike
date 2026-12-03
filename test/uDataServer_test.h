@@ -73,7 +73,7 @@ class TtestDataServer : public TtestCase{
 		TmsgCnt msgCnt;
 		TpathEntry firstItem;
 		sdds::typeIds::Ttype type;
-		sdds::opt::Ttype option;
+		sdds::Toption option;
 
 		Fps.init(&FtxBuffer.data[0],Fps.length());
 		if (!Fps.readVal(msgCnt)){
