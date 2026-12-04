@@ -191,7 +191,8 @@ namespace vbusSpike{
 					FrxWrite = (FrxWrite + 1) % _nRxBuffers;
 					received = true;
 				}
-				if (received && FevRx) FevRx->signal();
+				//also if messages are still waiting (safety net: never leave them unread)
+				if ((received || getMessage()) && FevRx) FevRx->signal();
 			}
 
 		public:
@@ -227,10 +228,12 @@ namespace vbusSpike{
 				FrxRead = (FrxRead + 1) % _nRxBuffers;
 			}
 
-			/** sends at once; the spike gets txIdle right after */
+			/**
+			 * sends at once. No txIdle: the spike never waits for the stream (signalling
+			 * txIdle from within the spike's own txIdle handling would get lost).
+			 */
 			void send(const TudpAddr& _dest, const dtypes::uint8* _buf, int _size){
 				Fsocket.sendTo(_dest,_buf,_size);
-				if (FevTxIdle) FevTxIdle->signal();
 			}
 	};
 
@@ -288,8 +291,7 @@ class TvbusSpikeUdp : private vbusSpike::TvbusUdpStreamHolder,
 		void sendMessage(dtypes::uint8* _buf, int _size) override{
 			vbusSpike::TudpAddr destiny;
 			memcpy(&destiny,&_buf[TvbusUdpProtStream::OFS_DEST],sizeof(destiny));
-			setPriority(1,false);
-			setTxBusy(true);
+			//a datagram is sent at once: the spike is never busy (no txBusy, no priority)
 			FudpStream.send(Fnet.physicalDestination(destiny),_buf,_size);
 		}
 
