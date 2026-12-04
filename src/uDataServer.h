@@ -285,6 +285,15 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 			Tport clientPort;
 			if (!_msg.readVal(clientPort)) return;
 
+			/**
+			 * UDP variant: a message counter follows the client port. Every chunk of a
+			 * multi message write carries its own path (range), so it can be ignored.
+			 */
+			if (TprotStream::Tvariant::FPDW_HAS_MSGCNT){
+				TmsgCnt msgCnt;
+				if (!_msg.readVal(msgCnt)) return;
+			}
+
 			//reply with error for wrong path
 			TbinLocator l;
 			switch (l.locate(_msg,_root)){
@@ -372,6 +381,15 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 
 				case TvbusProtocoll::ds_link_req: 
 					handleLinkRequest(_msg,_root,_conn);
+					break;
+
+				/**
+				 * UDP variant: the old VBUS software sends type requests on the server
+				 * port it got from port_open (the 485 host sets the port to 0).
+				 */
+				case TvbusProtocoll::ds_type_req: 
+					if (!TprotStream::Tvariant::TYPE_REQ_ON_PORT) return ThandleMessageRes::notMyBusiness;
+					handleTypeRequest(_msg,_root);
 					break;
 				
 				default : return ThandleMessageRes::notMyBusiness; 

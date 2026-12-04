@@ -153,29 +153,52 @@ namespace vbusSpike{
 			bool isNull() const { return *this == null(); }
 	};
 	static_assert(sizeof(TudpAddr) == 6, "TudpAddr must match the wire size");
+
+	/**
+	 * @brief protocol variant on the 485 bus: 1 byte addresses, ports and path entries
+	 */
+	struct T485variant{
+		typedef T485addr t_addr;
+		typedef dtypes::uint8 t_port;
+		typedef dtypes::uint8 t_path_entry;
+		static constexpr int MAX_MSG_LENGTH = 32;
+		/** FPDW request: client port followed by a message counter */
+		static constexpr bool FPDW_HAS_MSGCNT = false;
+		/** type requests may come on an open server port (header port != 0) */
+		static constexpr bool TYPE_REQ_ON_PORT = false;
+	};
+
+	/**
+	 * @brief protocol variant on UDP (old VBUS PC software): IPv4:port addresses,
+	 * 16 bit ports and path entries.
+	 *
+	 * MAX_MSG_LENGTH limits data messages to 25 bytes of values like on the bus
+	 * (16 header + msgCnt + 2 firstIdx + 25), the old software splits the same way.
+	 */
+	struct TudpVariant{
+		typedef TudpAddr t_addr;
+		typedef dtypes::uint16 t_port;
+		typedef dtypes::uint16 t_path_entry;
+		static constexpr int MAX_MSG_LENGTH = 44;
+		static constexpr bool FPDW_HAS_MSGCNT = true;
+		static constexpr bool TYPE_REQ_ON_PORT = true;
+	};
 }
 
 
-template <
-    typename _t_prot_addr,
-    typename _t_prot_port,
-	int max_msg_length
->
+template <class _Tvariant>
 class TvbusProtStream : public sdds::memUtils::TbufferStream{
 	public:
-		typedef TvbusProtStream<
-			_t_prot_addr,
-			_t_prot_port,
-			max_msg_length
-		> TprotStream;
+		typedef TvbusProtStream<_Tvariant> TprotStream;
+		typedef _Tvariant Tvariant;
 
 		/* typedefs for protocoll */
 		typedef dtypes::uint8 uint8;
 		typedef uint8 t_prot_ctrl;
-		typedef _t_prot_addr t_prot_addr;
-		typedef _t_prot_port t_prot_port;
+		typedef typename Tvariant::t_addr t_prot_addr;
+		typedef typename Tvariant::t_port t_prot_port;
 		typedef dtypes::uint8 t_path_length;
-		typedef dtypes::uint8 t_path_entry;
+		typedef typename Tvariant::t_path_entry t_path_entry;
 		typedef uint8 t_prot_func;
 		typedef dtypes::uint16 t_prot_cs;
 		typedef dtypes::uint8 t_prot_error;
@@ -189,7 +212,8 @@ class TvbusProtStream : public sdds::memUtils::TbufferStream{
 		typedef TbufferPos TmessageSize;
 
 		/* others*/
-		static int constexpr c_max_msg_length = max_msg_length;
+		static int constexpr c_max_msg_length = Tvariant::MAX_MSG_LENGTH;
+		static_assert(c_max_msg_length <= 255, "TbufferPos is 8 bit");
 	
 		static int constexpr OFS_CTRL = 0;
 		static int constexpr OFS_DEST = OFS_CTRL + sizeof(t_prot_ctrl);
@@ -314,10 +338,7 @@ class TvbusProtStream : public sdds::memUtils::TbufferStream{
  * toDo: make msgSize dependend on Tuart somehow. Now it's independend and we get a problem
  * If we change the buffer size in Tuart to a lower number compared to the 32 here.
  */
-typedef TvbusProtStream<
-	vbusSpike::T485addr, 
-	dtypes::uint8,
-	32
-> Tvbus485ProtStream;
+typedef TvbusProtStream<vbusSpike::T485variant> Tvbus485ProtStream;
+typedef TvbusProtStream<vbusSpike::TudpVariant> TvbusUdpProtStream;
 
 #endif
