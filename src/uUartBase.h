@@ -91,7 +91,6 @@ class TuartBase : public Tthread{
 		volatile uint32_t FackReceived = false;
 		volatile uint32_t FwaitForAck = false;
 		volatile uint32_t Fcollision = false;
-		volatile bool FendOfFrameReceived = false;
 		volatile bool FendOfFrameEvPending = false;
 
 		volatile uint32_t FhardwErrCnt = 0;
@@ -113,6 +112,7 @@ class TuartBase : public Tthread{
 		TmessageBufferTX FtxMsg;
 		TmessageBufferTX* FpTxMsg = nullptr;								//current msg to be send
 		dtypes::int8 FnTries = 0;
+		dtypes::int8 FnCollisions = 0;
 
 		struct{
 				bool inRandonTimeout : 1;
@@ -213,8 +213,8 @@ class TuartBase : public Tthread{
 			FtxMsg.length = len;
 			FpTxMsg = &FtxMsg;
 
-			//start random timer if not receiving, not transmitting and randomTimer not running
-			if (!FprivStatus.inRandonTimeout && !FprivStatus.inTransmission && (FrxCurr == 0)){
+			//start random timer if not running
+			if (!FprivStatus.inRandonTimeout){
 				setRandomTimeout();
 			}
 		}
@@ -232,8 +232,9 @@ class TuartBase : public Tthread{
 
 		void setRandomTimeout(){
 			resetRxBusy();
-			uint8_t r = (Trandom::gen() & 0x07);
-			setTimeEventTicks(r+3);
+			//uint8_t r = (Trandom::gen() & 0x07);
+			//setTimeEventTicks(r+3);
+			setTimeEventTicks(2);
 			FprivStatus.inRandonTimeout = true;
 			FendOfFrameEvPending = false;
 		}
@@ -257,62 +258,26 @@ class TuartBase : public Tthread{
 			enableIsr();
 		}
 
-		void handleTimeout(){
+		void handleRandomTimeout(){
 			if (FpTxMsg){
-
-				/* something really went wrong
-				 *
-				 * we have successfully started a transmission and after a timeout
-				 * that should be more than enough to finish the transmission we didn't
-				 * receive the transmission complete event that should be send in any case
-				 * from the isr not matter what happened.
-				 *
-				 * try to to reinit the hardware?
-				 */
-				if (FprivStatus.inTransmission){
-					resetUart();
-					FprivStatus.inTransmission = false;
-					setTxIdle();
-				}
-
-				else if (FprivStatus.inRandonTimeout){
-					FprivStatus.inRandonTimeout = false;
-
-					if (!FendOfFrameEvPending){
-						//try to start a transmission
-						if (doWrite()){
-							#if MARKI_DEBUG_PLATFORM == 0
-							clearWaitForAck();
-							FackReceived = 0;
-							#endif
-							FprivStatus.inTransmission = true;
-						}
+				if (!FendOfFrameEvPending){
+					//try to start a transmission
+					if (doWrite()){
+						#if MARKI_DEBUG_PLATFORM == 0
+						clearWaitForAck();
+						FackReceived = 0;
+						#endif
+						FprivStatus.inTransmission = true;
 					}
 				}
-
-				/*
-				 * not in random timeout and no endOfFrame received during a "long" time
-				 */
-				else if (!FendOfFrameReceived){
-					setRandomTimeout();
-					/* this is actually not true, but in the unlikely case we receive an incomplete
-					 * message during the random timeout we want to long timeout next time */
-					FendOfFrameReceived = true;
-					return;
-				}
 			}
+		}
 
-			/*
-			 * anyway set 10ms to check again
-			 *
-			 * in case we successfully started a transmission above
-			 * 		we will receive the transmission complete interrupt
-			 * otherwise there must be an ongoing transmission and
-			 * 		we should receive an Receive Complete event
-			 */
-			//FendOfFrameReceived = false;
-			FprivStatus.inRandonTimeout = false;
-			setTimeEvent(10);
+		void handleTimeout(){
+			if (FprivStatus.inRandonTimeout){
+				FprivStatus.inRandonTimeout = false;
+				handleRandomTimeout();
+			}
 		}
 
 		void execute(Tevent* _ev) override{
@@ -323,7 +288,6 @@ class TuartBase : public Tthread{
 			//end of frame received
 			if (_ev == &FevEndOfFrame) {
 				setRandomTimeout();
-				FendOfFrameEvPending = false;
 
 				if (FwaitForAck){
 					if(FackReceived){
@@ -366,10 +330,20 @@ class TuartBase : public Tthread{
 			else if (_ev == &FevTxIdle){
 				FprivStatus.inTransmission = false;
 				setRandomTimeout();
-				if (FnTries > 1){
+				if (Fcollision){
+					Fcollision = false;
+					//after 2 consecutive collisions stop
+					if (++FnCollisions >= 2){
+						FnCollisions=0;
+						setTxIdle();
+					}
+				}
+				else if (FnTries > 1){
+					FnCollisions=0;
 					FnTries--;
 				}
 				else {
+					FnCollisions=0;
 					setTxIdle();
 				}
 			}
@@ -400,6 +374,10 @@ class TuartBase : public Tthread{
 			doReboot();
 		}
 #endif
+		void isr_collisionDetected(){
+			Ferrors.txCollisions++;
+			Fcollision = true;
+		}
 
 		void isr_readByte(Tbyte _byte){
 
@@ -456,7 +434,6 @@ class TuartBase : public Tthread{
 				//anyway reset RxBusy, init FrxCurr for next message and wakeup thread
 				resetRxBusy();
 				FrxCurr = 0;
-				FendOfFrameReceived = true;
 				FendOfFrameEvPending = true;
 				FevEndOfFrame.signal();
 				//TP3::low();
