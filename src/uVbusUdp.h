@@ -253,6 +253,8 @@ class TvbusSpikeUdp : private vbusSpike::TvbusUdpStreamHolder,
 	public TvbusSpikeBase<TvbusUdpProtStream,vbusSpike::TvbusUdpStream,vbusSpike::TvbusUdpNet>
 {
 	typedef TvbusSpikeBase<TvbusUdpProtStream,vbusSpike::TvbusUdpStream,vbusSpike::TvbusUdpNet> Tbase;
+	/** own name in SYSTEM: a program may also have a bus spike ("NETWORK") */
+	Tmeta meta() override { return Tmeta{TYPE_ID,0,"NETWORK_UDP"}; }
 
 	public:
 		static constexpr dtypes::uint16 MANAGER_PORT = 10011;
