@@ -11,13 +11,22 @@
 #include "uDns.h"
 #include "uDataServer.h"
 
-template <class _TprotStream, class _Tstream>
+/**
+ * @brief vBus spike: serves a tree over the vBus protocol
+ *
+ * @tparam _TprotStream protocol variant (Tvbus485ProtStream, TvbusUdpProtStream)
+ * @tparam _Tstream message stream: begin(rx,txIdle), getMessage(), ackMessage(),
+ * 		getTxBuffer(); TmessageBufferRX with data[], length, containsAnswer
+ * @tparam _Tnet network membership: provides the own address, keepalives and the
+ * 		answers to query/whoIs (Tdhcp on the bus, TvbusNetMember on UDP)
+ */
+template <class _TprotStream, class _Tstream, class _Tnet = Tdhcp<_TprotStream>>
 class TvbusSpikeBase : public Tthread, public TmenuHandle{
 	Tmeta meta() override { return Tmeta{TYPE_ID,0,"NETWORK"}; }
 	public:
 		typedef _TprotStream TprotStream;
 
-		typedef Tdhcp<TprotStream> Dhcp;
+		typedef _Tnet Net;
 		typedef Tconnections<TprotStream> Connections;
 		typedef Tdns<TprotStream> Dns;
 		typedef TdataServer<TprotStream> DataServer;
@@ -39,7 +48,7 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 		
 		TprotStream Fps;
 
-		Dhcp Fdhcp;
+		Net Fnet;
 		Connections Fconnections;
 		Dns Fdns;
 		DataServer FdataServer;
@@ -61,7 +70,7 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 				, Froot(&_root)
 			{
 				Fstream->begin(&FevRx,&FevTxIdle);
-				Fdhcp.init(this);
+				Fnet.init(this);
 				Fconnections.init(this);
 				FdataServer.init(this);
 
@@ -69,7 +78,7 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 				 * @brief make network public
 				 * 
 				 */
-				addDescr(&Fdhcp);
+				addDescr(&Fnet);
 				auto s = _root.find("SYSTEM");
 				if (s && s->isStruct())
 					static_cast<Tstruct*>(s)->value()->addDescr(this,1);					
@@ -83,7 +92,7 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 		bool txBusy() { return FtxBusy; } void setTxBusy(bool _val) { FtxBusy = _val; }
 		virtual void sendMessage(dtypes::uint8* _buf, int size) = 0;
 		void sendMessage() {
-			Fps.source(Fdhcp.myAddr());
+			Fps.source(Fnet.myAddr());
 			sendMessage(Fps.buffer(),Fps.length());
 		};
 		void checkSendMessage(){ if (Fps.sendPending()) sendMessage(); }
@@ -91,7 +100,7 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 		void handleMessage(){
 			auto port = Fps.port();
 			if (port == 0){
-				if (Fdhcp.handleMessage(Fps) == ThandleMessageRes::handled) return;
+				if (Fnet.handleMessage(Fps) == ThandleMessageRes::handled) return;
 				if (Fconnections.handleMessage(Fps) == ThandleMessageRes::handled) return;
 				if (Fdns.handleMessage(Fps,Froot) == ThandleMessageRes::handled) return;
 				if (FdataServer.handleMessage(Fps,Froot) == ThandleMessageRes::handled) return;
@@ -105,12 +114,12 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 			};
 		}
 
-		virtual bool readMessage(TuartBase::TmessageBufferRX* _msg){
+		virtual bool readMessage(typename _Tstream::TmessageBufferRX* _msg){
 			Fps.init(&_msg->data[0],_msg->length);
 			handleMessage();			
 			if (Fps.sendPending()){
 				if (txBusy()){
-					Fps.source(Fdhcp.myAddr());
+					Fps.source(Fnet.myAddr());
 					_msg->containsAnswer = true;
 					_msg->length = Fps.length();
 					setPriority(2,false);	//don't handle messages until we are idle again
@@ -200,7 +209,7 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 					{
 						case DataServer::ID: FdataServer.execute(_ev,Fps); break;
 						case Connections::ID: Fconnections.execute(_ev,Fps); break;
-						case Dhcp::ID: Fdhcp.execute(_ev,Fps); break;
+						case Net::ID: Fnet.execute(_ev,Fps); break;
 					}
 				}
 

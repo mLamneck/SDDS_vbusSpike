@@ -1,0 +1,278 @@
+#ifndef UVBUSNET_H
+#define UVBUSNET_H
+
+/**
+ * @file uVbusNet.h
+ * @brief membership in a network of the old VBUS PC software (vNetManager)
+ *
+ * On UDP this takes the role Tdhcp has on the bus: it provides the own address,
+ * sends keepalives and answers query/whoIs. Protocol (see docs/CLIENTS.md):
+ *
+ *   ping      0xA5 -> 0xA4                  manager on <host>:10011
+ *   applyNet  0xA1 memberAddr netName password appName
+ *             0xA0 netPort error memberAddr netName
+ *   checkOut  0xA3 like applyNet            0xA2 like the apply answer
+ *
+ * After applying, every message with destination broadcast goes to the net port of
+ * the manager, which forwards it to all other members (keepalive, query, whoIs).
+ * A whoIs answer goes directly to the asking member, still with destination broadcast
+ * in the header.
+ */
+
+#include "uVbusProtocol.h"
+#include "uCommThread.h"
+#include "uTypedef.h"
+#include "uMultask.h"
+
+namespace vbusSpike{
+
+	template <class TprotStream>
+	class TvbusNetMember : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>
+#if SDDS_DYNAMIC_TREE
+		, public sdds::TtreeListener
+#endif
+	{
+		Tmeta meta() override { return Tmeta{TYPE_ID,0,"vNet"}; }
+		public:
+			typedef typename TprotStream::t_prot_addr Taddr;
+			typedef typename TprotStream::t_prot_cs Tcs;
+			typedef TcommThreadDefs::ThandleMessageRes ThandleMessageRes;
+
+			static constexpr int func_netPing = 0xA4;
+			static constexpr int func_netPingReq = func_netPing | TvbusProtocoll::request;
+			static constexpr int func_netApply = 0xA0;
+			static constexpr int func_netApplyReq = func_netApply | TvbusProtocoll::request;
+			static constexpr int func_netCheckOut = 0xA2;
+			static constexpr int func_netCheckOutReq = func_netCheckOut | TvbusProtocoll::request;
+
+			static constexpr int err_nameAlreadyExists = 0x16;
+
+			//timing in ms like the old software (uAppFrame.pas)
+			static constexpr int KEEP_ALIVE_TIME = 8000;
+			static constexpr int PING_RETRY_TIME = 1000;
+			static constexpr int APPLY_RETRY_TIME = 100;
+			static constexpr int APPLY_TRIES = 10;
+			/** nothing from the manager or the net for this time -> apply again */
+			static constexpr int RECONNECT_TIME = 30000;
+
+			enum class Tstate : dtypes::uint8 { ping, apply, applied };
+
+			sdds_struct(
+				sdds_var(Tstring,alias,sdds::opt::saveval,"sdds")
+				sdds_var(Tstring,netName,sdds::opt::saveval,"default")
+				sdds_var(Tstring,state,sdds::opt::readonly,"ping")
+				sdds_var(Tstring,address,sdds::opt::readonly,"")
+				sdds_var(Tstring,hostName,sdds::opt::readonly,"")
+				sdds_var(Tuint16,treeCS,sdds::opt::readonly,1)
+			)
+
+		private:
+			Tevent Ftimer;		//state machine: ping, apply, reconnect watchdog
+			Tevent FevKa;		//keepalive
+			Tstate Fstate = Tstate::ping;
+			int Ftries = 0;
+
+			Taddr FmyAddr = Taddr::null();
+			Taddr FmngAddr = Taddr::null();
+			Taddr FnetAddr = Taddr::null();
+			/** physical destination of the next message with destination broadcast */
+			Taddr FbcTarget = Taddr::null();
+
+			void setState(Tstate _state){
+				Fstate = _state;
+				switch (_state){
+					case Tstate::ping: state = "ping"; break;
+					case Tstate::apply: state = "apply"; break;
+					case Tstate::applied: state = "applied"; break;
+				}
+			}
+
+			void writeNetRequest(TprotStream& _ps, int _func){
+				_ps.setHeader(FmngAddr,FmyAddr,0,_func);
+				_ps.writeVal(FmyAddr);
+				_ps.writeString(netName.c_str());
+				_ps.writeString("");				//password, never used
+				_ps.writeString(alias.c_str());
+				_ps.setSendPending();
+			}
+
+			/** keepalive and whoIs answer: treeCS, alias, hostName, netName */
+			void writeAppInfo(TprotStream& _ps, int _func){
+				_ps.setHeader(TprotStream::ADDR_BROADCAST(),FmyAddr,0,_func);
+				_ps.writeVal(static_cast<Tcs>(treeCS));
+				_ps.writeString(alias.c_str());
+				_ps.writeString(hostName.c_str());
+				_ps.writeString(netName.c_str());
+				_ps.setSendPending();
+			}
+
+			/** anything from the manager or other members: the net is alive */
+			void netAlive(){
+				if (Fstate == Tstate::applied) Ftimer.setTimeEvent(RECONNECT_TIME);
+			}
+
+			void handleApplyAnswer(TprotStream& _ps){
+				typename TprotStream::t_prot_port port;
+				dtypes::uint8 error;
+				Taddr memberAddr;
+				if (!_ps.readVal(port) || !_ps.readVal(error) || !_ps.readVal(memberAddr)) return;
+				if (memberAddr != FmyAddr || Fstate != Tstate::apply) return;
+
+				if (error == 0){
+					FnetAddr = TudpAddr(FmngAddr.ip(0),FmngAddr.ip(1),FmngAddr.ip(2),FmngAddr.ip(3),port);
+					setState(Tstate::applied);
+					FevKa.setTimeEvent(0);
+					Ftimer.setTimeEvent(RECONNECT_TIME);
+				}
+				else if (error == err_nameAlreadyExists){
+					//like the old software: append '_' and apply again
+					alias += "_";
+					Ftries = 0;
+					Ftimer.setTimeEvent(0);
+				}
+				else{
+					setState(Tstate::ping);
+					Ftimer.setTimeEvent(PING_RETRY_TIME);
+				}
+			}
+
+			void handleWhoIsReq(TprotStream& _ps){
+				if (Fstate != Tstate::applied) return;
+				if (!(_ps.readString() == alias)) return;
+				FbcTarget = _ps.source();
+				writeAppInfo(_ps,TvbusProtocoll::dhcp_whoIs);
+			}
+
+		public:
+			TvbusNetMember(){
+#if SDDS_DYNAMIC_TREE
+				sdds::TtreeListener::add(*this);
+#endif
+			}
+
+#if SDDS_DYNAMIC_TREE
+			/** structure changed: tell the clients with a new checksum (they relink) */
+			void onTreeEvent(sdds::TreeEvent _ev, Tdescr* _node) override {
+				(void)_node;
+				if (_ev == sdds::TreeEvent::added || _ev == sdds::TreeEvent::removing)
+					treeCS = static_cast<dtypes::uint16>(treeCS + 1);
+			}
+#endif
+
+			void init(Tthread* _thread){
+				initEvent(Ftimer,_thread);
+				initEvent(FevKa,_thread);
+				setMsgRequest(&Ftimer,true);
+				setMsgRequest(&FevKa,true);
+				setState(Tstate::ping);
+				Ftimer.setTimeEvent(0);
+			}
+
+			/** own address and the address of the manager (ip:10011) */
+			void setAddresses(const Taddr _myAddr, const Taddr _mngAddr){
+				FmyAddr = _myAddr;
+				FmngAddr = _mngAddr;
+			}
+
+			Taddr myAddr(){ return FmyAddr; }
+			Taddr netAddr(){ return FnetAddr; }
+			bool applied(){ return Fstate == Tstate::applied; }
+
+			/**
+			 * @brief where a message with the given header destination has to be sent
+			 * broadcast: to the net port of the manager, or to the member that asked
+			 * for whoIs
+			 */
+			Taddr physicalDestination(const Taddr _destiny){
+				if (!_destiny.isBroadcast()) return _destiny;
+				Taddr res = FbcTarget.isNull() ? FnetAddr : FbcTarget;
+				FbcTarget = Taddr::null();
+				return res;
+			}
+
+			/** build a checkOut request (e.g. before the program ends) */
+			bool buildCheckOut(TprotStream& _ps){
+				if (Fstate != Tstate::applied) return false;
+				writeNetRequest(_ps,func_netCheckOutReq);
+				return true;
+			}
+
+			ThandleMessageRes handleMessage(TprotStream& _ps){
+				switch(_ps.func()){
+					case func_netPing:
+						if (Fstate == Tstate::ping){
+							setState(Tstate::apply);
+							Ftries = 0;
+							Ftimer.setTimeEvent(0);
+						}
+						netAlive();
+						break;
+
+					case func_netApply:
+						handleApplyAnswer(_ps);
+						break;
+
+					case func_netCheckOut:
+					case func_netCheckOutReq:	//another member left the net
+						netAlive();
+						break;
+
+					case TvbusProtocoll::dhcp_queryReq:
+						netAlive();
+						if (Fstate == Tstate::applied)
+							FevKa.setTimeEvent(1 + Trandom::gen() % 50);
+						break;
+
+					case TvbusProtocoll::dhcp_whoIsReq:
+						netAlive();
+						handleWhoIsReq(_ps);
+						break;
+
+					case TvbusProtocoll::dhcp_ka:
+					case TvbusProtocoll::dhcp_whoIs:
+						netAlive();		//list of members: client, step 7b
+						break;
+
+					default: return ThandleMessageRes::notMyBusiness;
+				}
+				return ThandleMessageRes::handled;
+			}
+
+			void execute(Tevent* _ev, TprotStream& _ps){
+				if (_ev == &FevKa){
+					if (Fstate != Tstate::applied) return;
+					writeAppInfo(_ps,TvbusProtocoll::dhcp_ka);
+					FevKa.setTimeEvent(KEEP_ALIVE_TIME);
+					return;
+				}
+
+				if (_ev != &Ftimer) return;
+				switch (Fstate){
+					case Tstate::ping:
+						_ps.setHeader(FmngAddr,FmyAddr,0,func_netPingReq);
+						_ps.setSendPending();
+						Ftimer.setTimeEvent(PING_RETRY_TIME);
+						break;
+
+					case Tstate::apply:
+						if (Ftries++ >= APPLY_TRIES){
+							setState(Tstate::ping);
+							Ftimer.setTimeEvent(0);
+							break;
+						}
+						writeNetRequest(_ps,func_netApplyReq);
+						Ftimer.setTimeEvent(APPLY_RETRY_TIME);
+						break;
+
+					case Tstate::applied:
+						//nothing from the net for RECONNECT_TIME: manager restarted?
+						setState(Tstate::ping);
+						Ftimer.setTimeEvent(0);
+						break;
+				}
+			}
+	};
+
+}
+
+#endif

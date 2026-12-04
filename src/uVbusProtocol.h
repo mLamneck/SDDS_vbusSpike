@@ -161,6 +161,7 @@ namespace vbusSpike{
 		typedef T485addr t_addr;
 		typedef dtypes::uint8 t_port;
 		typedef dtypes::uint8 t_path_entry;
+		typedef dtypes::uint8 TbufferPos;
 		static constexpr int MAX_MSG_LENGTH = 32;
 		/** FPDW request: client port followed by a message counter */
 		static constexpr bool FPDW_HAS_MSGCNT = false;
@@ -172,14 +173,16 @@ namespace vbusSpike{
 	 * @brief protocol variant on UDP (old VBUS PC software): IPv4:port addresses,
 	 * 16 bit ports and path entries.
 	 *
-	 * MAX_MSG_LENGTH limits data messages to 25 bytes of values like on the bus
-	 * (16 header + msgCnt + 2 firstIdx + 25), the old software splits the same way.
+	 * Messages up to 1024 bytes: the old software reads frames up to 1025 bytes and
+	 * sends long enums in one message itself. Only messages to a module behind the old
+	 * USB host would have to be small; a UDP server is never in that path.
 	 */
 	struct TudpVariant{
 		typedef TudpAddr t_addr;
 		typedef dtypes::uint16 t_port;
 		typedef dtypes::uint16 t_path_entry;
-		static constexpr int MAX_MSG_LENGTH = 44;
+		typedef dtypes::uint16 TbufferPos;
+		static constexpr int MAX_MSG_LENGTH = 1024;
 		static constexpr bool FPDW_HAS_MSGCNT = true;
 		static constexpr bool TYPE_REQ_ON_PORT = true;
 	};
@@ -208,12 +211,12 @@ class TvbusProtStream : public sdds::memUtils::TbufferStream{
 		
 		typedef TbinLocator<t_path_length, t_path_entry> BinLocator;
 
-		typedef uint8 TbufferPos;
+		typedef typename Tvariant::TbufferPos TbufferPos;
 		typedef TbufferPos TmessageSize;
 
 		/* others*/
 		static int constexpr c_max_msg_length = Tvariant::MAX_MSG_LENGTH;
-		static_assert(c_max_msg_length <= 255, "TbufferPos is 8 bit");
+		static_assert(c_max_msg_length <= dtypes::high<TbufferPos>(), "TbufferPos too small for the message length");
 	
 		static int constexpr OFS_CTRL = 0;
 		static int constexpr OFS_DEST = OFS_CTRL + sizeof(t_prot_ctrl);
