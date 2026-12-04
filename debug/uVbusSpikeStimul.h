@@ -60,7 +60,7 @@ class TvbusStimulSpike : public TvbusSpike485{
 						//first give an ID per dhcp set
 						Fps.init(&FtxBuffer.data[0]);
 						Fps.setHeader(0xFF,0xCC,0,TvbusProtocoll::dhcp_set);
-						Fps.writeByte(servAddr);
+						Fps.writeByte(servAddr.raw());
 						Fps.writeString("DEF_SERIAL");
 						//Fps.init(&FtxBuffer.data[0],Fps.length());
 						FtxBuffer.length = Fps.length();

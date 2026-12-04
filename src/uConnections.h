@@ -179,7 +179,7 @@ class Tconnections : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_
 				return _ps.buildErrMsg(TvbusProtocoll::err_noClientPort,0);
 			if (clientPort==0)
 				return _ps.buildErrMsg(TvbusProtocoll::err_invalidPort,clientPort);
-			if (_ps.source()==0)
+			if (_ps.source().isNull())
 				return _ps.buildErrMsg(TvbusProtocoll::err_invalidAddress,clientPort);
 
 			auto connIdx = allocateConnection(_ps.source(),clientPort);

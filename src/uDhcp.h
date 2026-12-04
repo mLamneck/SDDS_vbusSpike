@@ -107,11 +107,11 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 		sdds_struct(
 			sdds_var(Tstring,serial,sdds::opt::readonly,mms::serialNumber::read())
 			sdds_var(Tstring,alias,sdds::opt::saveval,mms::serialNumber::read())
-			sdds_var(Tuint8,FmyAddr,sdds::opt::readonly,TprotStream::ADDR_BROADCAST())
+			sdds_var(Tuint8,FmyAddr,sdds::opt::readonly,TprotStream::ADDR_BROADCAST().raw())
 		)
 
 	public:
-		Taddr myAddr(){ return FmyAddr; }
+		Taddr myAddr(){ return Taddr(FmyAddr); }
 
 		void init(Tthread* _thread){			
 			initEvent(FclientTimer,_thread);
@@ -142,7 +142,7 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 		}
 
 		bool isMyAddressValid(){
-			return (FmyAddr != TprotStream::ADDR_BROADCAST()); 
+			return (myAddr() != TprotStream::ADDR_BROADCAST()); 
 		}
 
 
@@ -151,7 +151,7 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 		 */
 
 		void buildImTheOne(TprotStream& _ans){
-			_ans.setHeader(_ans.ADDR_BROADCAST(),FmyAddr,0,TvbusProtocoll::dhcp_imServer);
+			_ans.setHeader(_ans.ADDR_BROADCAST(),myAddr(),0,TvbusProtocoll::dhcp_imServer);
 			_ans.setSendPending();
 		}
 
@@ -167,8 +167,8 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 		}
 
 		void buildServerRequestOrKeepAlive(TprotStream& _ps){
-			Tfunc func = _ps.isBroadcast(FmyAddr) ? TvbusProtocoll::dhcp_req : TvbusProtocoll::dhcp_ka;
-			_ps.setHeader(_ps.ADDR_BROADCAST(),FmyAddr,0,func);
+			Tfunc func = myAddr().isBroadcast() ? TvbusProtocoll::dhcp_req : TvbusProtocoll::dhcp_ka;
+			_ps.setHeader(_ps.ADDR_BROADCAST(),myAddr(),0,func);
 			writeCrcAndSerial(_ps);
 		}
 		
@@ -181,7 +181,7 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 			Taddr setAddr;
 			if (!_msg.readVal(setAddr)) return;
 			if (isMyAlias(_msg)){
-				FmyAddr = setAddr;
+				FmyAddr = setAddr.raw();
 				Faddresses.store(FmyAddr);
 				FclientTimer.setTimeEvent(1);
 			}
@@ -203,8 +203,8 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 			auto serial = _msg.readString();
 			if (serial.length() < 1) return;
 
-			Taddr freeId = Faddresses.findFree();
-			if (!freeId){
+			Taddr freeId = static_cast<dtypes::uint8>(Faddresses.findFree());
+			if (freeId.isNull()){
 				//this should never happen
 				buildImTheOne(_msg);
 				return;				
@@ -219,7 +219,7 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 		}
 
 		ThandleMessageRes handleMessage(TprotStream& _msg){
-			Faddresses.store(_msg.source());
+			Faddresses.store(_msg.source().raw());
 
 			auto func = _msg.func();
 			switch(func){

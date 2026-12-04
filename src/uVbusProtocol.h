@@ -103,6 +103,59 @@ class TvbusProtocoll{
 };
 
 
+namespace vbusSpike{
+	/**
+	 * @brief node address on the 485 bus (1 byte on the wire)
+	 *
+	 * Implicitly constructible from uint8 because the bus code (Dhcp, Bootloader,
+	 * stimulus, tests) works with plain byte addresses.
+	 */
+	class T485addr{
+		dtypes::uint8 Fval;
+		public:
+			T485addr() = default;
+			constexpr T485addr(const dtypes::uint8 _val) : Fval(_val) {}
+			static constexpr T485addr broadcast() { return T485addr(0xFF); }
+			static constexpr T485addr null() { return T485addr(0); }
+			constexpr bool isBroadcast() const { return Fval == 0xFF; }
+			constexpr bool isNull() const { return Fval == 0; }
+			constexpr dtypes::uint8 raw() const { return Fval; }
+			constexpr bool operator==(const T485addr _other) const { return Fval == _other.Fval; }
+			constexpr bool operator!=(const T485addr _other) const { return Fval != _other.Fval; }
+	};
+	static_assert(sizeof(T485addr) == 1, "T485addr must match the wire size");
+
+	/**
+	 * @brief node address on UDP: IPv4 + port (6 bytes on the wire, little endian)
+	 *
+	 * Stored as a byte array: no padding, same byte order on every platform.
+	 * No implicit conversion from integers.
+	 */
+	class TudpAddr{
+		static constexpr int SIZE = 6;
+		dtypes::uint8 Fbytes[SIZE];
+		public:
+			TudpAddr() = default;
+			constexpr TudpAddr(const dtypes::uint8 _ip0, const dtypes::uint8 _ip1,
+					const dtypes::uint8 _ip2, const dtypes::uint8 _ip3, const dtypes::uint16 _port)
+				: Fbytes{_ip0, _ip1, _ip2, _ip3,
+					static_cast<dtypes::uint8>(_port & 0xFF), static_cast<dtypes::uint8>(_port >> 8)} {}
+			static constexpr TudpAddr broadcast() { return TudpAddr(0xFF,0xFF,0xFF,0xFF,0xFFFF); }
+			static constexpr TudpAddr null() { return TudpAddr(0,0,0,0,0); }
+			constexpr dtypes::uint8 ip(const int _idx) const { return Fbytes[_idx]; }
+			constexpr dtypes::uint16 port() const {
+				return static_cast<dtypes::uint16>(Fbytes[4] | (Fbytes[5] << 8));
+			}
+			//not constexpr: loops in constexpr functions need C++14 (AVR builds with C++11)
+			bool operator==(const TudpAddr& _other) const { return memcmp(Fbytes,_other.Fbytes,SIZE) == 0; }
+			bool operator!=(const TudpAddr& _other) const { return !(*this == _other); }
+			bool isBroadcast() const { return *this == broadcast(); }
+			bool isNull() const { return *this == null(); }
+	};
+	static_assert(sizeof(TudpAddr) == 6, "TudpAddr must match the wire size");
+}
+
+
 template <
     typename _t_prot_addr,
     typename _t_prot_port,
@@ -148,11 +201,8 @@ class TvbusProtStream : public sdds::memUtils::TbufferStream{
 		static int constexpr OFS_MSG_CNT = HEADER_SIZE;
 		static int constexpr OFS_NTH_ITEM = OFS_MSG_CNT + sizeof(t_prot_msgCnt);
 
-		//toDo: implement for extended protocolls
-		constexpr static t_prot_addr ADDR_BROADCAST() { return 0xFF; }
-		constexpr static bool isBroadcast(const t_prot_addr _addr){
-			return (_addr == ADDR_BROADCAST());
-		}
+		constexpr static t_prot_addr ADDR_BROADCAST() { return t_prot_addr::broadcast(); }
+		constexpr static bool isBroadcast(const t_prot_addr _addr){ return _addr.isBroadcast(); }
 
 	private:
 		//flag to be set after writing a message into buffer.
@@ -178,13 +228,13 @@ class TvbusProtStream : public sdds::memUtils::TbufferStream{
 		constexpr void ctrl(const t_prot_ctrl _val) { writeValToOfs<OFS_CTRL>(_val | (sizeof(t_prot_addr)-1) ); }
 		constexpr t_prot_ctrl ctrl() { return readValFromOfs<t_prot_ctrl, OFS_CTRL>(); }
 
-		constexpr void destiny(const t_prot_addr _val) { writeValToOfs<OFS_DEST>(_val); }
+		void destiny(const t_prot_addr _val) { writeValToOfs<t_prot_addr,OFS_DEST>(_val); }
 		constexpr t_prot_addr destiny() { return readValFromOfs<t_prot_addr, OFS_DEST>(); }
 
-		constexpr void source(const t_prot_addr _val) { writeValToOfs<OFS_SRC>(_val); }
+		void source(const t_prot_addr _val) { writeValToOfs<t_prot_addr,OFS_SRC>(_val); }
 		constexpr t_prot_addr source() { return readValFromOfs<t_prot_addr, OFS_SRC>(); }
 
-		constexpr void port(const t_prot_port _val) { writeValToOfs<OFS_PORT>(_val); }
+		void port(const t_prot_port _val) { writeValToOfs<t_prot_port,OFS_PORT>(_val); }	//typed: the uint8 overload would truncate 16 bit ports
 		constexpr t_prot_port port() { return readValFromOfs<t_prot_port, OFS_PORT>(); }
 
 		constexpr void func(const t_prot_func _val) { writeValToOfs<OFS_FUNC>(_val); }
@@ -265,7 +315,7 @@ class TvbusProtStream : public sdds::memUtils::TbufferStream{
  * If we change the buffer size in Tuart to a lower number compared to the 32 here.
  */
 typedef TvbusProtStream<
-	dtypes::uint8, 
+	vbusSpike::T485addr, 
 	dtypes::uint8,
 	32
 > Tvbus485ProtStream;
