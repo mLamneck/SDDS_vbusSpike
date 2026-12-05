@@ -28,7 +28,7 @@
  *   attached when complete. A struct with observers gets a link over the range of all
  *   observers; link time: on change if one observer wants it (or has no wish), else
  *   the shortest timed wish; entries with limitUpdate get their own timed link.
- *   Strings get their own link while observed, written with FPDW.
+ *   Strings get their own link while observed, written over it in pieces.
  * - Binding (TvbusBinding): a local static struct, type description compared message
  *   by message, no heap.
  *
@@ -641,22 +641,40 @@ namespace vbusSpike{
 			}
 
 #if SDDS_DYNAMIC_TREE
-			/** a string written locally: FPDW (one message) */
-			bool sendStringWrite(Tconn& _c, TprotStream& _ps){
-				_c.wrFirst = 1; _c.wrLast = 0;
+			/**
+			 * a string written locally: over its link in pieces, the format the server
+			 * uses for its data (array flag, msgCnt, firstIdx, arraySize; at firstIdx 0
+			 * the length byte, then the characters); LAST with the last piece. wrFirst is
+			 * the next index (0 = from the start), wrLast 0xFFFF while a write is pending.
+			 */
+			bool sendStringPiece(Tconn& _c, TprotStream& _ps){
 				auto str = static_cast<TstringBase*>(_c.target);
-				if (str->option().readonly()) return false;
 				int len = str->length();
-				_ps.setHeader(_c.member->addr,0,TvbusProtocoll::ds_fpdw_req);
-				_ps.writePort(portOf(_c));
-				if (TprotStream::Tvariant::FPDW_HAS_MSGCNT) _ps.writeMsgCnt(TvbusProtocoll::fLAST_MSG);
-				writePath(_ps,_c,0,PATH_ALL);
-				if (len > 255 || _ps.spaceAvailableForWrite() < static_cast<int>(sizeof(TpathEntry)) + 1 + len){
-					_ps.setWritePos(TprotStream::HEADER_SIZE);
-					return false;		//too long for one message
+				int idx = _c.wrFirst;
+				if (str->option().readonly() || len > 255 || idx > len){
+					_c.wrFirst = 1; _c.wrLast = 0;
+					return false;
 				}
+				_ps.setHeader(_c.member->addr,_c.serverPort,TvbusProtocoll::ds_link);
+				_ps.ctrl(TvbusProtocoll::ctrl_arrayFlag);
+				_ps.writeMsgCnt(static_cast<TmsgCnt>(_c.msgCnt++ & 0x7F));
+				_ps.writeVal(static_cast<TpathEntry>(idx));
 				_ps.writePathEntry(static_cast<TpathEntry>(len+1));
-				_ps.writeString(str->c_str(),static_cast<dtypes::uint8>(len));
+				int chr = 0;
+				if (idx == 0){
+					_ps.writeByte(static_cast<dtypes::uint8>(len));
+					idx = 1;
+				}
+				else chr = idx - 1;
+				int n = len - chr;
+				if (n > _ps.spaceAvailableForWrite()) n = _ps.spaceAvailableForWrite();
+				if (n > 0) _ps.writeBytesNoCheck(str->c_str() + chr,n);
+				if (chr + n >= len){
+					_ps.msgCnt(static_cast<TmsgCnt>(_ps.msgCnt() | TvbusProtocoll::fLAST_MSG));
+					_c.wrFirst = 1; _c.wrLast = 0;
+				}
+				else
+					_c.wrFirst = static_cast<dtypes::uint16>(idx + n);
 				_ps.setSendPending();
 				_c.lastTx = now();
 				return true;
@@ -1083,7 +1101,7 @@ namespace vbusSpike{
 					if (_c.hasWrite()){
 						bool sent;
 #if SDDS_DYNAMIC_TREE
-						if (_c.role == Role::string) sent = sendStringWrite(_c,_ps);
+						if (_c.role == Role::string) sent = sendStringPiece(_c,_ps);
 						else
 #endif
 						sent = sendWrite(_c,_ps);
@@ -1493,7 +1511,7 @@ namespace vbusSpike{
 					case TvbusProtocoll::dns: onDnsAnswer(*c,_ps); break;
 					case TvbusProtocoll::ds_type: onType(*c,_ps); break;
 					case TvbusProtocoll::ds_link: onData(*c,_ps); break;
-					default: break;		//port keepalive, fpdw answer
+					default: break;		//port keepalive
 				}
 				return ThandleMessageRes::handled;
 			}
@@ -1528,7 +1546,12 @@ namespace vbusSpike{
 					//local change of the target: written back (no echo: values of the other side suspend this event)
 					TobjectEvent* oe = TobjectEvent::retrieve(_ev);
 					if (oe->first() > oe->last()) return;
-					if (c->hasWrite()){
+					if (c->role == Role::string){
+						//changed (again): written from the start
+						c->wrFirst = 0;
+						c->wrLast = 0xFFFF;
+					}
+					else if (c->hasWrite()){
 						if (oe->first() < c->wrFirst) c->wrFirst = oe->first();
 						if (oe->last() > c->wrLast) c->wrLast = oe->last();
 					}
