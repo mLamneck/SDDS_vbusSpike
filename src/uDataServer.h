@@ -4,6 +4,7 @@
 #include "uCommThread.h"
 #include "uVbusProtocol.h"
 #include "uConnections.h"
+#include "uVbusValues.h"
 
 template <class TprotStream>
 class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DATASERVER>{
@@ -115,43 +116,9 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 			_msg.setSendPending();
 		}
 
-		/**
-		 * @brief write a Ttime value into binary stream 
-		 * 
-		 * @param _msg 
-		 * @param _time 
-		 * @return true 
-		 * @return false 
-		 */
-		bool writeValueToStream(TprotStream& _msg, const Ttime* _time){
-			if (_msg.spaceAvailableForWrite() < 6) return false;
-			dtypes::TdateTime t = *_time;
-			//convert internal time in (s and us since epoch) into protocoll time (unit 50us since epoch)
-			dtypes::int64 protTime = t.tv_sec * 20000 + t.tv_usec/50;
-			_msg.writeBytesNoCheck(&protTime,6); 
-			return true;
-		}
-		
-		bool writeValueToStruct(TprotStream& _msg, Ttime* _time){
-			dtypes::uint64 ticks = 0;
-			if (!_msg.readBytes(&ticks,6)) return false;
-			dtypes::TdateTime t;
-			t.tv_sec = ticks/20000;
-			t.tv_usec = (ticks%20000)*50;		//50 us units -> us
-			memcpy(_time->pValue(),&t,sizeof(t));
-			return true;
-		}
-		
+		/** value of a node into the message (uVbusValues.h) */
 		bool writeValueToStream(TprotStream& _msg, Tdescr* _val){
-			auto typeId = _val->typeId();
-
-			if (typeId >= sdds::typeIds::first_compose_type)
-			return _msg.writeWord(1);
-
-			if (typeId == sdds::typeIds::time)
-				return writeValueToStream(_msg,static_cast<Ttime*>(_val));
-			
-			return _msg.writeBytes(_val->pValue(),_val->valSize(),true);
+			return vbusSpike::values::write(_msg,_val);
 		}
 
 		bool writeValuesToStream(TprotStream& _msg, TmenuHandle* s, int _firstItemIdx, int _lastItemIdx){
@@ -163,23 +130,9 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 			return true;
 		}
 
+		/** value from the message into a node; readonly nodes are not written (uVbusValues.h) */
 		bool writeValueToStruct(TprotStream& _msg, Tdescr* _val){
-			auto typeId = _val->typeId();
-
-			/** skip struct and arrays */
-			if (typeId >= sdds::typeIds::first_compose_type)
-				return _msg.readOfs(2);
-
-			if (typeId == sdds::typeIds::time){
-				if (_val->option().readonly())
-					return _msg.readOfs(6);
-				return writeValueToStruct(_msg,static_cast<Ttime*>(_val));
-			}
-
-			auto valSize = _val->valSize();
-			if (_val->option().readonly())
-				return _msg.readOfs(valSize);
-			return _msg.readBytes(_val->pValue(),valSize);
+			return vbusSpike::values::read<true>(_msg,_val);
 		}
 
 		void writeValuesToStruct(TprotStream& _msg, TmenuHandle* s, int _firstItemIdx, Tport _port = 0){

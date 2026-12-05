@@ -45,6 +45,7 @@
 #include "uVbusProtocol.h"
 #include "uCommThread.h"
 #include "uVbusBinding.h"
+#include "uVbusValues.h"
 #if SDDS_DYNAMIC_TREE
 	#include "uDynTypes.h"
 #endif
@@ -563,39 +564,6 @@ namespace vbusSpike{
 			 * values
 			 */
 
-			static bool writeValue(TprotStream& _ps, Tdescr* _d){
-				if (_d->typeId() == sdds::typeIds::time){
-					if (_ps.spaceAvailableForWrite() < 6) return false;
-					dtypes::TdateTime t;
-					memcpy(&t,_d->pValue(),sizeof(t));
-					dtypes::int64 protTime = static_cast<dtypes::int64>(t.tv_sec) * 20000 + t.tv_usec/50;
-					_ps.writeBytesNoCheck(&protTime,6);
-					return true;
-				}
-				int size = _d->valSize();
-				if (_ps.spaceAvailableForWrite() < size) return false;
-				_ps.writeBytesNoCheck(_d->pValue(),size);
-				return true;
-			}
-
-			/** read a value of the other side into a node; false: message ends */
-			static bool readValue(TprotStream& _ps, Tdescr* _d){
-				auto typeId = _d->typeId();
-				if (typeId >= sdds::typeIds::first_compose_type)
-					return _ps.readOfs(2);
-				if (typeId == sdds::typeIds::time){
-					dtypes::uint64 ticks = 0;
-					if (!_ps.readBytes(&ticks,6)) return false;
-					dtypes::TdateTime t;
-					memcpy(&t,_d->pValue(),sizeof(t));
-					t.tv_sec = static_cast<decltype(t.tv_sec)>(ticks/20000);
-					t.tv_usec = static_cast<decltype(t.tv_usec)>((ticks%20000)*50);
-					memcpy(_d->pValue(),&t,sizeof(t));
-					return true;
-				}
-				return _ps.readBytes(_d->pValue(),_d->valSize()) > 0;
-			}
-
 			/** own observers of the target out of the way while values of the other side are written */
 			void suspendOwn(Tdescr* _target, bool _suspend){
 				for (auto& c : Fconns){
@@ -629,7 +597,7 @@ namespace vbusSpike{
 				_ps.writeMsgCnt(static_cast<TmsgCnt>(TvbusProtocoll::fLAST_MSG | (_c.msgCnt++ & 0x7F)));
 				_ps.writeVal(static_cast<TpathEntry>(i));
 				while (d && i <= _c.wrLast && writable(_c,d)){
-					if (!writeValue(_ps,d)) break;
+					if (!values::write(_ps,d)) break;
 					d = d->next();
 					i++;
 				}
@@ -712,7 +680,7 @@ namespace vbusSpike{
 				int n = 0;
 				suspendOwn(_c.target,true);
 				while (d && _ps.bytesAvailableForRead() > 0){
-					if (!readValue(_ps,d)) break;
+					if (!values::read<false>(_ps,d)) break;		//readonly too: values of the other side
 					d->callbacks()->notify();
 					n++;
 					d = d->next();
