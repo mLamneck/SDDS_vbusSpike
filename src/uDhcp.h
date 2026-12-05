@@ -9,9 +9,9 @@
 #include "uSerialNumber.h"
 
 #if MARKI_DEBUG_PLATFORM == 1
-#define DHCP_DEBUG 0
+#define VBUS_DHCP_DEBUG 0
 #else
-#define DHCP_DEBUG 0
+#define VBUS_DHCP_DEBUG 0
 #endif
 
 template<int MAX_ADDRESSES>
@@ -66,7 +66,7 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 	public:
 		constexpr static int FIRST_FUNC = TvbusProtocoll::dhcp_firstFunc;		
 		constexpr static int LAST_FUNC = TvbusProtocoll::dhcp_lastFunc;		
-#if DHCP_DEBUG == 0
+#if VBUS_DHCP_DEBUG == 0
 		//timing for client in ms 
 		constexpr static int KEEP_ALIVE_TIME = 8000;
 		constexpr static int SERVER_REQUEST_TIME = 2000;

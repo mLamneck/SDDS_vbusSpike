@@ -96,6 +96,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 					break;
 				case sdds::Ttype::STRING: 
 					type = sdds::Ttype::STRUCT;
+					/* fall through */
 				default:
 					_msg.writeVal(type);
 					_msg.writeVal(d->option().raw());

@@ -386,7 +386,9 @@ class TuartBase : public Tthread{
 				clearWaitForAck();
 				if (FrxCurr >= cRX_BUF_SIZE) return handleBufferOvr();
 				else if (FpRxCurrBuf->length > 0) return handleNoMoreBuffers();
-				FpRxCurrBuf->data[FrxCurr++] = _byte;
+				auto rxCurr = FrxCurr;		//one read and one write of the volatile, as FrxCurr++ (deprecated for volatile)
+				FpRxCurrBuf->data[rxCurr] = _byte;
+				FrxCurr = rxCurr + 1;
 				return;
 			}
 
@@ -415,7 +417,9 @@ class TuartBase : public Tthread{
 #endif
 									resetRxBusy();
 									if (FpRxCurrBuf->length==0){
-										FpRxCurrBuf->data[FrxCurr++] = _byte;
+										auto rxCurr = FrxCurr;
+										FpRxCurrBuf->data[rxCurr] = _byte;
+										FrxCurr = rxCurr + 1;
 										auto len = com7::decrypt(FpRxCurrBuf->data,FrxCurr,FpRxCurrBuf->data,cRX_BUF_SIZE);
 										if (len > 0){
 											if (destiny != ADDR_BROADCAST)

@@ -46,6 +46,7 @@ class Tdns{
 					t.next();
 					break;
 				case '/' : t.next();
+					/* fall through */
 				default:
 					_msg.setWritePos(_msg.writePos()-2*sizeof(t_path_entry));
 			}
