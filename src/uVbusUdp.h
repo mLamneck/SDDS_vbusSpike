@@ -22,7 +22,12 @@
 	#include <netinet/in.h>
 	#include <unistd.h>
 	#include <fcntl.h>
+	#include <sys/select.h>
 #endif
+
+#include <thread>
+#include <atomic>
+#include <chrono>
 
 #include "uVbusSpike.h"
 #include "uVbusNet.h"
@@ -145,6 +150,18 @@ namespace vbusSpike{
 				reinterpret_cast<sockaddr*>(&a),sizeof(a)) == _size;
 		}
 
+		/** wait until a datagram can be read (at most _timeoutMs) */
+		bool waitReadable(int _timeoutMs){
+			if (Fs == INVALID) return false;
+			fd_set set;
+			FD_ZERO(&set);
+			FD_SET(Fs,&set);
+			timeval tv;
+			tv.tv_sec = _timeoutMs / 1000;
+			tv.tv_usec = (_timeoutMs % 1000) * 1000;
+			return select(static_cast<int>(Fs) + 1,&set,nullptr,nullptr,&tv) > 0;
+		}
+
 		/** @return size of the received datagram, 0 if there is none */
 		int receive(dtypes::uint8* _buf, int _size){
 			if (Fs == INVALID) return 0;
@@ -156,14 +173,19 @@ namespace vbusSpike{
 	/**
 	 * @brief message stream over UDP with the interface the vBus spike expects from a
 	 * stream (like TuartBase): one datagram = one message, no com7 framing.
-	 * Polls the socket every millisecond.
+	 *
+	 * A receiver thread waits for datagrams (no polling), puts them into a ring of
+	 * buffers and signals a TisrEvent - like a receive interrupt on a microcontroller.
+	 * The scheduler wakes up (TtaskHandler::waitForEvent) and passes the message on to
+	 * the spike in its own thread. The ring is single producer (receiver thread) /
+	 * single consumer (spike): a buffer belongs to the receiver while its length is 0.
 	 */
 	template <int _msgSize, int _nRxBuffers = 8>
 	class TudpMessageStream : public Tthread{
 		public:
 			struct TmessageBufferRX{
 				bool containsAnswer = false;
-				dtypes::uint16 length = 0;
+				std::atomic<dtypes::uint16> length{0};
 				dtypes::uint8 data[_msgSize];
 			};
 			struct TmessageBufferTX{
@@ -173,65 +195,75 @@ namespace vbusSpike{
 		private:
 			TudpSocket Fsocket;
 			TmessageBufferRX FrxBuffers[_nRxBuffers];
-			int FrxRead = 0;		//next buffer to be read by the spike
-			int FrxWrite = 0;		//next buffer to be filled from the socket
+			int FrxRead = 0;		//next buffer to be read by the spike (spike thread only)
+			int FrxWrite = 0;		//next buffer to be filled (receiver thread only)
 			TmessageBufferTX FtxBuffer;
-			Tevent FevPoll;
+			multask::TisrEvent FevReceived;
 			Tevent* FevRx = nullptr;
-			Tevent* FevTxIdle = nullptr;
-			static constexpr int POLL_TIME = 1;
+			std::thread Freceiver;
+			std::atomic<bool> Frunning{false};
+			/** the receiver checks Frunning at least this often (clean shutdown) */
+			static constexpr int RECEIVER_TIMEOUT_MS = 100;
 
-			void poll(){
-				bool received = false;
-				while (FrxBuffers[FrxWrite].length == 0){
+			void receiverLoop(){
+				while (Frunning){
 					auto& buf = FrxBuffers[FrxWrite];
+					if (buf.length.load() != 0){
+						//all buffers full: the spike is behind, the socket keeps the rest
+						std::this_thread::sleep_for(std::chrono::milliseconds(1));
+						continue;
+					}
+					if (!Fsocket.waitReadable(RECEIVER_TIMEOUT_MS)) continue;
 					int n = Fsocket.receive(buf.data,_msgSize);
-					if (n <= 0) break;
-					buf.length = static_cast<dtypes::uint16>(n);
+					if (n <= 0) continue;
+					buf.length.store(static_cast<dtypes::uint16>(n));
 					FrxWrite = (FrxWrite + 1) % _nRxBuffers;
-					received = true;
+					FevReceived.signal();
 				}
-				//also if messages are still waiting (safety net: never leave them unread)
-				if ((received || getMessage()) && FevRx) FevRx->signal();
 			}
 
 		public:
 			TudpMessageStream(){
-				FevPoll.setOwner(this);
+				FevReceived.setOwner(this);
+			}
+
+			~TudpMessageStream(){
+				Frunning = false;
+				if (Freceiver.joinable()) Freceiver.join();
 			}
 
 			void execute(Tevent* _ev) override {
-				if (_ev == &FevPoll){
-					poll();
-					FevPoll.setTimeEvent(POLL_TIME);
-				}
+				if (_ev == &FevReceived && getMessage() && FevRx) FevRx->signal();
 			}
 
 			TudpSocket& socket(){ return Fsocket; }
 
 			void begin(Tevent* _rx, Tevent* _txIdle){
+				(void)_txIdle;		//sending never makes the spike wait
 				FevRx = _rx;
-				FevTxIdle = _txIdle;
-				FevPoll.setTimeEvent(POLL_TIME);
+			}
+
+			/** start receiving; call after the socket is open */
+			void startReceiver(){
+				if (!Fsocket.isOpen() || Frunning) return;
+				Frunning = true;
+				Freceiver = std::thread(&TudpMessageStream::receiverLoop,this);
 			}
 
 			TmessageBufferTX* getTxBuffer(){ return &FtxBuffer; }
 
 			TmessageBufferRX* getMessage(){
 				auto& buf = FrxBuffers[FrxRead];
-				return buf.length > 0 ? &buf : nullptr;
+				return buf.length.load() > 0 ? &buf : nullptr;
 			}
 
 			void ackMessage(TmessageBufferRX* _msg){
-				_msg->length = 0;
 				_msg->containsAnswer = false;
 				FrxRead = (FrxRead + 1) % _nRxBuffers;
+				_msg->length.store(0);		//last: hands the buffer back to the receiver
 			}
 
-			/**
-			 * sends at once. No txIdle: the spike never waits for the stream (signalling
-			 * txIdle from within the spike's own txIdle handling would get lost).
-			 */
+			/** a datagram is done with sendto: no txIdle, the spike never waits */
 			void send(const TudpAddr& _dest, const dtypes::uint8* _buf, int _size){
 				Fsocket.sendTo(_dest,_buf,_size);
 			}
@@ -275,6 +307,7 @@ class TvbusSpikeUdp : private vbusSpike::TvbusUdpStreamHolder,
 		{
 			auto& socket = FudpStream.socket();
 			socket.open(_firstPort,_lastPort);
+			FudpStream.startReceiver();
 			Fnet.alias = _alias;
 			Fnet.setAddresses(socket.localAddrTowards(_manager),_manager);
 			char host[64] = {0};
