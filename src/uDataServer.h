@@ -200,18 +200,18 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 		 * @param _msg streaming object
 		 * @param _root ptr to the root object
 		 */
-		void handleTypeRequest(TprotStream& _msg,  TmenuHandle* _root){
+		void handleTypeRequest(TprotStream& _msg,  TmenuHandle* _root, TypeST& _typeST){
 			Tport clientPort;
 			if (!_msg.readVal(clientPort)) return;
 
-			//reply with error if server is busy			
-			if (FtypeST.FtypeCurrItem) return  _msg.buildErrMsg(TvbusProtocoll::err_serverBusy,clientPort);
+			//reply with error if this type thread is busy
+			if (_typeST.FtypeCurrItem) return  _msg.buildErrMsg(TvbusProtocoll::err_serverBusy,clientPort);
 
 			TbinLocator l;
 			switch (l.locate(_msg,_root))
 			{
 				case TbinLocator::Tresult::isStruct:
-					startTypeThread(FtypeST,_msg.source(),clientPort,l);
+					startTypeThread(_typeST,_msg.source(),clientPort,l);
 					break;
 				
 				case TbinLocator::Tresult::isArray: {
@@ -384,12 +384,23 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 					break;
 
 				/**
-				 * UDP variant: the old VBUS software sends type requests on the server
-				 * port it got from port_open (the 485 host sets the port to 0).
+				 * type request on a server port: the connection's own type thread
+				 * (VBUS_TYPE_REQ_PER_CONNECTION), else the server's one if the variant allows
+				 * requests on a port (UDP: the old VBUS software sends them on the port it
+				 * got from port_open; the 485 host sets the port to 0)
 				 */
 				case TvbusProtocoll::ds_type_req: 
+#if VBUS_TYPE_REQ_PER_CONNECTION
+					if (!_conn->FtypeThread.FtypeCurrItem){
+						initEvent(_conn->FtypeThread.Fevent,owner());
+						setMsgRequest(&_conn->FtypeThread.Fevent,true);
+						TcommThreadDefs::eventPort(&_conn->FtypeThread.Fevent,_msg.port());
+					}
+					handleTypeRequest(_msg,_root,_conn->FtypeThread);
+#else
 					if (!TprotStream::Tvariant::TYPE_REQ_ON_PORT) return ThandleMessageRes::notMyBusiness;
-					handleTypeRequest(_msg,_root);
+					handleTypeRequest(_msg,_root,FtypeST);
+#endif
 					break;
 				
 				default : return ThandleMessageRes::notMyBusiness; 
@@ -407,7 +418,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 		ThandleMessageRes handleMessage(TprotStream& _msg, TmenuHandle* _root){
 			switch (_msg.func()){
 				case TvbusProtocoll::ds_type_req: 
-					handleTypeRequest(_msg,_root);
+					handleTypeRequest(_msg,_root,FtypeST);
 					break;
 
 				case TvbusProtocoll::ds_fpdw_req:
@@ -575,6 +586,12 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 				}else
 					builLinkDataMsg(_msg,_conn,ev->first(),ev->last(),0);
 			}
+
+#if VBUS_TYPE_REQ_PER_CONNECTION
+			else if (_ev == &_conn->FtypeThread.Fevent){
+				handleTypeThread(_msg,_conn->FtypeThread);
+			}
+#endif
 
 			else if (_ev == &_conn->FdataThread.Fevent){
 				if (builLinkDataMsg(_msg,_conn,_conn->FdataThread.FcurrIdx,_conn->FdataThread.FlastIdx,_conn->FdataThread.FmsgCnt)){

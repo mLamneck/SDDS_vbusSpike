@@ -53,6 +53,10 @@ namespace vbusSpike{
 			sdds::TlinkTime FlinkTime;
 			TobjectEvent FobjEvent;
 			TdataST<TprotStream> FdataThread;
+#if VBUS_TYPE_REQ_PER_CONNECTION
+			/** type requests on this connection's server port */
+			TtypeST<TprotStream> FtypeThread;
+#endif
 
 			bool isDataEvent(Tevent* _ev){ return FobjEvent.event() == _ev; }
 			bool isFree() { return (FclientPort == 0); }
@@ -61,6 +65,11 @@ namespace vbusSpike{
 			void shutdown(bool _resetClientFields = true){
 				if (_resetClientFields){
 					FclientPort = 0;
+#if VBUS_TYPE_REQ_PER_CONNECTION
+					//connection closed: stop a running type answer (a link request keeps it)
+					FtypeThread.FtypeCurrItem = nullptr;
+					FtypeThread.Fevent.reclaim();
+#endif
 				}
 				FdataThread.Fevent.reclaim();
 				FdataThread.Fevent.setOwner(nullptr);

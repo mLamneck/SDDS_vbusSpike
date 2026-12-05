@@ -5,6 +5,24 @@
 #include <uMemoryUtils.h>
 #include "uTypedef.h"
 
+/**
+ * VBUS_TYPE_REQ_PER_CONNECTION
+ * 1: every connection has its own type thread: type requests on a server port are
+ * 	answered in parallel (scripts on the PC link to many structs at once; one answer
+ * 	message every 10 ms adds up to seconds when they have to wait for each other).
+ * 	Type requests on port 0 use the server's type thread as before.
+ * 0: one type thread per server, a second request gets err_serverBusy (little RAM:
+ * 	no type state in every connection).
+ * The same for all instances of a build. Default: 1 on the PC, 0 elsewhere.
+ */
+#ifndef VBUS_TYPE_REQ_PER_CONNECTION
+	#if MARKI_DEBUG_PLATFORM == 1
+		#define VBUS_TYPE_REQ_PER_CONNECTION 1
+	#else
+		#define VBUS_TYPE_REQ_PER_CONNECTION 0
+	#endif
+#endif
+
 class TvbusProtocoll{
 	public:
 		/**  */
