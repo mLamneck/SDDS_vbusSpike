@@ -57,6 +57,11 @@ namespace vbusSpike{
 			/** type requests on this connection's server port */
 			TtypeST<TprotStream> FtypeThread;
 #endif
+#if VBUS_STRING_BUFFER
+			/** string written over the link: pieces so far (heap for longer strings) */
+			sdds::Tstr FstrBuffer;
+			bool FstrBroken = false;		//a piece is missing: wait for the next start
+#endif
 
 			bool isDataEvent(Tevent* _ev){ return FobjEvent.event() == _ev; }
 			sdds::TlinkTime linkTime(){ return sdds::TlinkTime(FobjEvent.linkTime()); }
@@ -66,6 +71,9 @@ namespace vbusSpike{
 			void shutdown(bool _resetClientFields = true){
 				if (_resetClientFields){
 					FclientPort = 0;
+#if VBUS_STRING_BUFFER
+					FstrBuffer.clear();
+#endif
 #if VBUS_TYPE_REQ_PER_CONNECTION
 					//connection closed: stop a running type answer (a link request keeps it)
 					FtypeThread.FtypeCurrItem = nullptr;

@@ -227,7 +227,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 			if (observedObj->isStruct())
 				writeValuesToStruct(_msg,static_cast<Tstruct*>(observedObj)->value(),firstIdx,_msg.port());
 			else if (observedObj->type() == sdds::Ttype::STRING)
-				writeStringPiece(_msg,static_cast<TstringBase*>(observedObj),firstIdx,msgCnt,_msg.port());
+				writeStringPiece(_msg,_conn,static_cast<TstringBase*>(observedObj),firstIdx,msgCnt);
 			else{
 				arrayToDo();
 			}
@@ -238,31 +238,55 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 		 * thread sends: arraySize, then at firstIdx 0 the length byte and the first
 		 * characters, later pieces continue at firstIdx = characters so far + 1.
 		 *
-		 * The pieces are put together in the string itself (no buffer); the change is
-		 * reported with the last piece only. A piece that does not continue the string
-		 * is dropped: the string keeps what it got until the next complete write.
+		 * VBUS_STRING_BUFFER 1: the pieces are collected in a buffer of the connection
+		 * and written to the string when complete; a piece that does not continue it
+		 * drops the write, the string keeps its old value.
+		 * VBUS_STRING_BUFFER 0: the pieces are put together in the string itself (no
+		 * RAM); a piece that does not continue it is dropped, the string keeps what it
+		 * got until the next complete write.
+		 * The change is reported with the last piece only, without the echo to this link.
 		 */
-		void writeStringPiece(TprotStream& _msg, TstringBase* _str, TpathEntry _firstIdx, TmsgCnt _msgCnt, Tport _port){
+		void writeStringPiece(TprotStream& _msg, Tconnection* _conn, TstringBase* _str, TpathEntry _firstIdx, TmsgCnt _msgCnt){
 			if (_str->option().readonly()) return;
 			TpathEntry arraySize = 0;
 			if (!_msg.readVal(arraySize)) return;
+#if VBUS_STRING_BUFFER
+			sdds::TstrBase& dst = _conn->FstrBuffer;
 			if (_firstIdx == 0){
 				if (!_msg.readOfs(1)) return;		//length of the string
-				_str->Fvalue.assign("",0);
+				dst.clear();
+				_conn->FstrBroken = false;
 			}
-			else if (_firstIdx != _str->Fvalue.length() + 1)
+			else if (_conn->FstrBroken || _firstIdx != dst.length() + 1){
+				_conn->FstrBroken = true;
+				dst.clear();
 				return;
+			}
+#else
+			(void)_conn;
+			sdds::TstrBase& dst = _str->Fvalue;
+			if (_firstIdx == 0){
+				if (!_msg.readOfs(1)) return;		//length of the string
+				dst.clear();
+			}
+			else if (_firstIdx != dst.length() + 1)
+				return;
+#endif
 			char buf[32];
 			while (_msg.bytesAvailableForRead() > 0){
 				int n = _msg.bytesAvailableForRead();
 				if (n > static_cast<int>(sizeof(buf))) n = sizeof(buf);
 				_msg.readBytes(buf,n);
-				_str->Fvalue.append(buf,static_cast<sdds::TstrBase::Tsize>(n));
+				dst.append(buf,static_cast<sdds::TstrBase::Tsize>(n));
 			}
 			if (!(_msgCnt & TvbusProtocoll::fLAST_MSG)) return;
+#if VBUS_STRING_BUFFER
+			_str->Fvalue.assign(dst.c_str(),dst.length());
+			dst.clear();
+#endif
 			//report like TstringBase::signalEvents, without the echo to this link
 			_str->Tdescr::signalEvents();
-			_str->events()->signal(0,sdds::TrangeItem_max+1,_port);
+			_str->events()->signal(0,sdds::TrangeItem_max+1,_msg.port());
 		}
 
 		/**
