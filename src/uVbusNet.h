@@ -26,6 +26,9 @@
 
 namespace vbusSpike{
 
+	/** state of TvbusNetMember (sdds_enum cannot be used inside a class template) */
+	sdds_enum(ping,apply,applied) TvbusNetState;
+
 	template <class TprotStream>
 	class TvbusNetMember : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>
 #if SDDS_DYNAMIC_TREE
@@ -55,12 +58,12 @@ namespace vbusSpike{
 			/** nothing from the manager or the net for this time -> apply again */
 			static constexpr int RECONNECT_TIME = 30000;
 
-			enum class Tstate : dtypes::uint8 { ping, apply, applied };
+			typedef TvbusNetState Tstate;
 
 			sdds_struct(
 				sdds_var(Tstring,alias,sdds::opt::saveval,"sdds")
 				sdds_var(Tstring,netName,sdds::opt::saveval,"default")
-				sdds_var(Tstring,state,sdds::opt::readonly,"ping")
+				sdds_var(Tstate,state,sdds::opt::readonly)
 				sdds_var(Tstring,address,sdds::opt::readonly,"")
 				sdds_var(Tstring,hostName,sdds::opt::readonly,"")
 				sdds_var(Tuint16,treeCS,sdds::opt::readonly,1)
@@ -69,7 +72,6 @@ namespace vbusSpike{
 		private:
 			Tevent Ftimer;		//state machine: ping, apply, reconnect watchdog
 			Tevent FevKa;		//keepalive
-			Tstate Fstate = Tstate::ping;
 			int Ftries = 0;
 
 			Taddr FmyAddr = Taddr::null();
@@ -77,15 +79,6 @@ namespace vbusSpike{
 			Taddr FnetAddr = Taddr::null();
 			/** physical destination of the next message with destination broadcast */
 			Taddr FbcTarget = Taddr::null();
-
-			void setState(Tstate _state){
-				Fstate = _state;
-				switch (_state){
-					case Tstate::ping: state = "ping"; break;
-					case Tstate::apply: state = "apply"; break;
-					case Tstate::applied: state = "applied"; break;
-				}
-			}
 
 			void writeNetRequest(TprotStream& _ps, int _func){
 				_ps.setHeader(FmngAddr,FmyAddr,0,_func);
@@ -108,7 +101,7 @@ namespace vbusSpike{
 
 			/** anything from the manager or other members: the net is alive */
 			void netAlive(){
-				if (Fstate == Tstate::applied) Ftimer.setTimeEvent(RECONNECT_TIME);
+				if (state == Tstate::e::applied) Ftimer.setTimeEvent(RECONNECT_TIME);
 			}
 
 			void handleApplyAnswer(TprotStream& _ps){
@@ -116,11 +109,11 @@ namespace vbusSpike{
 				dtypes::uint8 error;
 				Taddr memberAddr;
 				if (!_ps.readVal(port) || !_ps.readVal(error) || !_ps.readVal(memberAddr)) return;
-				if (memberAddr != FmyAddr || Fstate != Tstate::apply) return;
+				if (memberAddr != FmyAddr || state != Tstate::e::apply) return;
 
 				if (error == 0){
 					FnetAddr = TudpAddr(FmngAddr.ip(0),FmngAddr.ip(1),FmngAddr.ip(2),FmngAddr.ip(3),port);
-					setState(Tstate::applied);
+					state = Tstate::e::applied;
 					FevKa.setTimeEvent(0);
 					Ftimer.setTimeEvent(RECONNECT_TIME);
 				}
@@ -131,13 +124,13 @@ namespace vbusSpike{
 					Ftimer.setTimeEvent(0);
 				}
 				else{
-					setState(Tstate::ping);
+					state = Tstate::e::ping;
 					Ftimer.setTimeEvent(PING_RETRY_TIME);
 				}
 			}
 
 			void handleWhoIsReq(TprotStream& _ps){
-				if (Fstate != Tstate::applied) return;
+				if (state != Tstate::e::applied) return;
 				if (!(_ps.readString() == alias)) return;
 				FbcTarget = _ps.source();
 				writeAppInfo(_ps,TvbusProtocoll::dhcp_whoIs);
@@ -164,7 +157,7 @@ namespace vbusSpike{
 				initEvent(FevKa,_thread);
 				setMsgRequest(&Ftimer,true);
 				setMsgRequest(&FevKa,true);
-				setState(Tstate::ping);
+				state = Tstate::e::ping;
 				Ftimer.setTimeEvent(0);
 			}
 
@@ -176,7 +169,7 @@ namespace vbusSpike{
 
 			Taddr myAddr(){ return FmyAddr; }
 			Taddr netAddr(){ return FnetAddr; }
-			bool applied(){ return Fstate == Tstate::applied; }
+			bool applied(){ return state == Tstate::e::applied; }
 
 			/**
 			 * @brief where a message with the given header destination has to be sent
@@ -192,7 +185,7 @@ namespace vbusSpike{
 
 			/** build a checkOut request (e.g. before the program ends) */
 			bool buildCheckOut(TprotStream& _ps){
-				if (Fstate != Tstate::applied) return false;
+				if (state != Tstate::e::applied) return false;
 				writeNetRequest(_ps,func_netCheckOutReq);
 				return true;
 			}
@@ -200,8 +193,8 @@ namespace vbusSpike{
 			ThandleMessageRes handleMessage(TprotStream& _ps){
 				switch(_ps.func()){
 					case func_netPing:
-						if (Fstate == Tstate::ping){
-							setState(Tstate::apply);
+						if (state == Tstate::e::ping){
+							state = Tstate::e::apply;
 							Ftries = 0;
 							Ftimer.setTimeEvent(0);
 						}
@@ -219,7 +212,7 @@ namespace vbusSpike{
 
 					case TvbusProtocoll::dhcp_queryReq:
 						netAlive();
-						if (Fstate == Tstate::applied)
+						if (state == Tstate::e::applied)
 							FevKa.setTimeEvent(1 + Trandom::gen() % 50);
 						break;
 
@@ -240,23 +233,23 @@ namespace vbusSpike{
 
 			void execute(Tevent* _ev, TprotStream& _ps){
 				if (_ev == &FevKa){
-					if (Fstate != Tstate::applied) return;
+					if (state != Tstate::e::applied) return;
 					writeAppInfo(_ps,TvbusProtocoll::dhcp_ka);
 					FevKa.setTimeEvent(KEEP_ALIVE_TIME);
 					return;
 				}
 
 				if (_ev != &Ftimer) return;
-				switch (Fstate){
-					case Tstate::ping:
+				switch (state){
+					case Tstate::e::ping:
 						_ps.setHeader(FmngAddr,FmyAddr,0,func_netPingReq);
 						_ps.setSendPending();
 						Ftimer.setTimeEvent(PING_RETRY_TIME);
 						break;
 
-					case Tstate::apply:
+					case Tstate::e::apply:
 						if (Ftries++ >= APPLY_TRIES){
-							setState(Tstate::ping);
+							state = Tstate::e::ping;
 							Ftimer.setTimeEvent(0);
 							break;
 						}
@@ -264,9 +257,9 @@ namespace vbusSpike{
 						Ftimer.setTimeEvent(APPLY_RETRY_TIME);
 						break;
 
-					case Tstate::applied:
+					case Tstate::e::applied:
 						//nothing from the net for RECONNECT_TIME: manager restarted?
-						setState(Tstate::ping);
+						state = Tstate::e::ping;
 						Ftimer.setTimeEvent(0);
 						break;
 				}
