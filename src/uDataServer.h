@@ -137,7 +137,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 			if (!_msg.readBytes(&ticks,6)) return false;
 			dtypes::TdateTime t;
 			t.tv_sec = ticks/20000;
-			t.tv_usec = ticks%20000;
+			t.tv_usec = (ticks%20000)*50;		//50 us units -> us
 			memcpy(_time->pValue(),&t,sizeof(t));
 			return true;
 		}
