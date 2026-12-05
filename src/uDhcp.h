@@ -219,9 +219,42 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 		}
 
 		ThandleMessageRes handleMessage(TprotStream& _msg){
+			vbusSpike::TnoMemberListener l;
+			return handleMessage(_msg,l);
+		}
+
+		/**
+		 * @brief report a member of the bus to a listener (keepalive, whoIs answer:
+		 * alive; dhcp request: the module restarts). Reads cs and alias, the read
+		 * position is restored.
+		 */
+		template <class Tlistener>
+		void reportMember(TprotStream& _msg, Tlistener& _l, vbusSpike::TmemberEvent _ev){
+			auto pos = _msg.readPos();
+			Tcs cs = 0;
+			if (_msg.readVal(cs)){
+				auto alias = _msg.readString();
+				_l.onMember(_ev,_msg.source(),cs,alias);
+			}
+			_msg.setReadPos(pos);
+		}
+
+		/** handle a message for port 0 and tell _l about the members of the bus */
+		template <class Tlistener>
+		ThandleMessageRes handleMessage(TprotStream& _msg, Tlistener& _l){
 			Faddresses.store(_msg.source().raw());
 
 			auto func = _msg.func();
+			if (Tlistener::WANTS_MEMBERS){
+				switch(func){
+					case TvbusProtocoll::dhcp_req:
+						reportMember(_msg,_l,vbusSpike::TmemberEvent::restart);
+						break;
+					case TvbusProtocoll::dhcp_ka: case TvbusProtocoll::dhcp_whoIs:
+						reportMember(_msg,_l,vbusSpike::TmemberEvent::alive);
+						break;
+				}
+			}
 			switch(func){
 				case TvbusProtocoll::dhcp_queryReq: 
 					FclientTimer.setTimeEvent(Trandom::gen(100));

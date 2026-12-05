@@ -50,7 +50,7 @@ namespace vbusSpike{
 		public:
 			Taddr FclientAddr;
 			Tport FclientPort;
-			sdds::TlinkTime FlinkTime;
+			/** the link; its link time is kept in the event (TobjectEvent::linkTime) */
 			TobjectEvent FobjEvent;
 			TdataST<TprotStream> FdataThread;
 #if VBUS_TYPE_REQ_PER_CONNECTION
@@ -59,6 +59,7 @@ namespace vbusSpike{
 #endif
 
 			bool isDataEvent(Tevent* _ev){ return FobjEvent.event() == _ev; }
+			sdds::TlinkTime linkTime(){ return sdds::TlinkTime(FobjEvent.linkTime()); }
 			bool isFree() { return (FclientPort == 0); }
 			Taddr clientAddr() { return FclientAddr; }
 			Tport clientPort() { return FclientPort; }
@@ -95,21 +96,26 @@ namespace vbusSpike{
 				FdataThread.Fevent.setOwner(_thread);
 				TcommThreadDefs::eventPort(&FdataThread.Fevent,_servPort);
 
-				//set link to timed if at least one of the items has the limitUpdate flag set
-				auto d = l.firstItem();
-				while (d != nullptr && d != l.lastItem()){
+				//set link to timed if at least one of the items (the last one included) has the limitUpdate flag set
+				for (auto d = l.firstItem(); d != nullptr; d = d->next()){
 					if (d->option().limitUpdate()){
 						_linkTime = sdds::TlinkTime::INT_100ms;
 						break;
 					}
-					d = d->next();
-				};
+					if (d == l.lastItem()) break;
+				}
 
-				FlinkTime = _linkTime;
+				FobjEvent.setLinkTime(_linkTime.raw());
 				FobjEvent.setObservedRange(l);
 
-				if (_linkTime != sdds::TlinkTime::ON_CHANGE) return;
+				if (_linkTime.raw() == sdds::TlinkTime::NO_EVENT) return;
 
+				/**
+				 * every link observes its struct, timed ones too: a client below (mirror)
+				 * sees the observer and its link time (observersChanged). Timed events are
+				 * not signalled on changes (TobjectEventList::signal), they run on their
+				 * own time event.
+				 */
 				if (l.result()->isStruct()){
 					l.menuHandle()->events()->push_first(&FobjEvent);
 				}

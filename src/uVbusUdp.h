@@ -280,13 +280,19 @@ namespace vbusSpike{
 
 /**
  * @brief vBus spike on UDP, member of a vNetManager network
+ *
+ * @tparam _Tclient client part (default none), e.g.
+ * 		vbusSpike::TvbusClient<TvbusUdpProtStream,32>
  */
-class TvbusSpikeUdp : private vbusSpike::TvbusUdpStreamHolder,
-	public TvbusSpikeBase<TvbusUdpProtStream,vbusSpike::TvbusUdpStream,vbusSpike::TvbusUdpNet>
+template <class _Tclient = vbusSpike::TnoClient<TvbusUdpProtStream>>
+class TvbusSpikeUdpT : private vbusSpike::TvbusUdpStreamHolder,
+	public TvbusSpikeBase<TvbusUdpProtStream,vbusSpike::TvbusUdpStream,vbusSpike::TvbusUdpNet,_Tclient>
 {
-	typedef TvbusSpikeBase<TvbusUdpProtStream,vbusSpike::TvbusUdpStream,vbusSpike::TvbusUdpNet> Tbase;
+	typedef TvbusSpikeBase<TvbusUdpProtStream,vbusSpike::TvbusUdpStream,vbusSpike::TvbusUdpNet,_Tclient> Tbase;
+	using Tbase::Fnet;
+	using Tbase::TYPE_ID;
 	/** own name in SYSTEM: a program may also have a bus spike ("NETWORK") */
-	Tmeta meta() override { return Tmeta{TYPE_ID,0,"NETWORK_UDP"}; }
+	typename Tbase::Tmeta meta() override { return typename Tbase::Tmeta{TYPE_ID,0,"NETWORK_UDP"}; }
 
 	public:
 		static constexpr dtypes::uint16 MANAGER_PORT = 10011;
@@ -300,7 +306,7 @@ class TvbusSpikeUdp : private vbusSpike::TvbusUdpStreamHolder,
 		 * @param _manager address of the vNetManager
 		 * @param _firstPort, _lastPort own port: first free one in this range
 		 */
-		TvbusSpikeUdp(TmenuHandle& _root, const char* _alias,
+		TvbusSpikeUdpT(TmenuHandle& _root, const char* _alias,
 				vbusSpike::TudpAddr _manager = vbusSpike::TudpAddr(127,0,0,1,MANAGER_PORT),
 				dtypes::uint16 _firstPort = FIRST_PORT, dtypes::uint16 _lastPort = LAST_PORT)
 			: Tbase(_root,&FudpStream)
@@ -309,6 +315,7 @@ class TvbusSpikeUdp : private vbusSpike::TvbusUdpStreamHolder,
 			socket.open(_firstPort,_lastPort);
 			FudpStream.startReceiver();
 			Fnet.alias = _alias;
+			Fnet.setTree(&_root);
 			Fnet.setAddresses(socket.localAddrTowards(_manager),_manager);
 			char host[64] = {0};
 			if (gethostname(host,sizeof(host)-1) == 0) Fnet.hostName = host;
@@ -332,5 +339,7 @@ class TvbusSpikeUdp : private vbusSpike::TvbusUdpStreamHolder,
 
 		void exec_applyToNet(Tevent* _ev) override { (void)_ev; }
 };
+
+typedef TvbusSpikeUdpT<> TvbusSpikeUdp;
 
 #endif

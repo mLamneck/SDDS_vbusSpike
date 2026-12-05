@@ -74,6 +74,7 @@ namespace vbusSpike{
 			Tevent FevKa;		//keepalive
 			int Ftries = 0;
 
+			TmenuHandle* Ftree = nullptr;	//the tree served (treeCS), nullptr: all trees
 			Taddr FmyAddr = Taddr::null();
 			Taddr FmngAddr = Taddr::null();
 			Taddr FnetAddr = Taddr::null();
@@ -144,13 +145,20 @@ namespace vbusSpike{
 			}
 
 #if SDDS_DYNAMIC_TREE
-			/** structure changed: tell the clients with a new checksum (they relink) */
+			/**
+			 * structure of the served tree changed: tell the clients with a new checksum
+			 * (they relink). Other trees of the program (e.g. the mirror of a client)
+			 * do not count once setTree was called.
+			 */
 			void onTreeEvent(sdds::TreeEvent _ev, Tdescr* _node) override {
-				(void)_node;
-				if (_ev == sdds::TreeEvent::added || _ev == sdds::TreeEvent::removing)
-					treeCS = static_cast<dtypes::uint16>(treeCS + 1);
+				if (_ev != sdds::TreeEvent::added && _ev != sdds::TreeEvent::removing) return;
+				if (Ftree && !(_node && _node->isWithin(Ftree))) return;
+				treeCS = static_cast<dtypes::uint16>(treeCS + 1);
 			}
 #endif
+
+			/** the tree this member serves (treeCS counts only its changes) */
+			void setTree(TmenuHandle* _tree){ Ftree = _tree; }
 
 			void init(Tthread* _thread){
 				initEvent(Ftimer,_thread);
@@ -191,6 +199,50 @@ namespace vbusSpike{
 			}
 
 			ThandleMessageRes handleMessage(TprotStream& _ps){
+				TnoMemberListener l;
+				return handleMessage(_ps,l);
+			}
+
+			/**
+			 * @brief report a member of the net to a listener: keepalive/whoIs answer
+			 * (alive; an empty alias comes from the old USB host when a module restarts),
+			 * checkOut (leave). The read position is restored.
+			 */
+			template <class Tlistener>
+			void reportMember(TprotStream& _ps, Tlistener& _l){
+				auto pos = _ps.readPos();
+				if (_ps.func() == func_netCheckOutReq){
+					//memberAddr, netName, password, appName
+					Taddr member;
+					if (_ps.readVal(member)){
+						_ps.readString();
+						_ps.readString();
+						auto app = _ps.readString();
+						_l.onMember(TmemberEvent::leave,member,0,app);
+					}
+				}
+				else{
+					Tcs cs = 0;
+					if (_ps.readVal(cs)){
+						auto alias = _ps.readString();
+						_l.onMember(alias.length() ? TmemberEvent::alive : TmemberEvent::restart,_ps.source(),cs,alias);
+					}
+				}
+				_ps.setReadPos(pos);
+			}
+
+			/** handle a message for port 0 and tell _l about the members of the net */
+			template <class Tlistener>
+			ThandleMessageRes handleMessage(TprotStream& _ps, Tlistener& _l){
+				if (Tlistener::WANTS_MEMBERS){
+					switch(_ps.func()){
+						case TvbusProtocoll::dhcp_ka:
+						case TvbusProtocoll::dhcp_whoIs:
+						case func_netCheckOutReq:
+							reportMember(_ps,_l);
+							break;
+					}
+				}
 				switch(_ps.func()){
 					case func_netPing:
 						if (state == Tstate::e::ping){

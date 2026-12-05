@@ -19,14 +19,20 @@
  * 		getTxBuffer(); TmessageBufferRX with data[], length, containsAnswer
  * @tparam _Tnet network membership: provides the own address, keepalives and the
  * 		answers to query/whoIs (Tdhcp on the bus, TvbusNetMember on UDP)
+ * @tparam _Tclient client part (vbusSpike::TvbusClient, CLIENTS.md 7b): gets the
+ * 		messages and events of its own port range, func_error for its connections and
+ * 		the members the net role sees; shares buffer, thread and back pressure with the
+ * 		server part. Default TnoClient: no client, no code.
  */
-template <class _TprotStream, class _Tstream, class _Tnet = Tdhcp<_TprotStream>>
+template <class _TprotStream, class _Tstream, class _Tnet = Tdhcp<_TprotStream>,
+	class _Tclient = vbusSpike::TnoClient<_TprotStream>>
 class TvbusSpikeBase : public Tthread, public TmenuHandle{
 	Tmeta meta() override { return Tmeta{TYPE_ID,0,"NETWORK"}; }
 	public:
 		typedef _TprotStream TprotStream;
 
 		typedef _Tnet Net;
+		typedef _Tclient Client;
 		typedef Tconnections<TprotStream> Connections;
 		typedef Tdns<TprotStream> Dns;
 		typedef TdataServer<TprotStream> DataServer;
@@ -52,7 +58,11 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 		Connections Fconnections;
 		Dns Fdns;
 		DataServer FdataServer;
+		Client Fclient;
 	public:
+		Client& client(){ return Fclient; }
+		Net& netRole(){ return Fnet; }
+
 		/*
 		 * Event priorities:
 		 * 	- events producing messages 0
@@ -73,6 +83,7 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 				Fnet.init(this);
 				Fconnections.init(this);
 				FdataServer.init(this);
+				Fclient.init(this);
 
 				/**
 				 * @brief make network public
@@ -99,11 +110,20 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 
 		void handleMessage(){
 			auto port = Fps.port();
+			//answers to the client carry its port; err_invalidPort the server port it was about
+			if (Client::isClientPort(port)){
+				Fclient.handleMessage(Fps);
+				return;
+			}
+			if (Fps.func() == TvbusProtocoll::func_error && Fclient.handleError(Fps) == ThandleMessageRes::handled)
+				return;
+
 			if (port == 0){
-				if (Fnet.handleMessage(Fps) == ThandleMessageRes::handled) return;
+				if (Fnet.handleMessage(Fps,Fclient) == ThandleMessageRes::handled) return;
 				if (Fconnections.handleMessage(Fps) == ThandleMessageRes::handled) return;
 				if (Fdns.handleMessage(Fps,Froot) == ThandleMessageRes::handled) return;
 				if (FdataServer.handleMessage(Fps,Froot) == ThandleMessageRes::handled) return;
+				if (Fclient.handlePort0(Fps) == ThandleMessageRes::handled) return;
 
 			} else{
 				auto conn = Fconnections.getConnection(port,Fps.source());
@@ -195,7 +215,10 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 				 * have to check for the ID to match
 				 */
 				auto portNum = TcommThreadDefs::eventPort(_ev);
-				if (portNum > 0){
+				if (Client::isClientPort(portNum)){
+					Fclient.execute(_ev,Fps);
+				}
+				else if (portNum > 0){
 					auto conn = Fconnections.getConnection(portNum);
 					if (!conn) return;
 					FdataServer.execute(_ev,Fps,conn);
