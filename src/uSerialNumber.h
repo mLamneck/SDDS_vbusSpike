@@ -12,9 +12,9 @@ namespace mms{
 	namespace serialNumber{
 		constexpr static int MMS_SER_LENGTH = 15;
 
-		const char* defaultSerial(){ return "DEF_SERIAL"; }
+		inline const char* defaultSerial(){ return "DEF_SERIAL"; }
 
-		const char* read(){
+		inline const char* read(){
 			#if MARKI_DEBUG_PLATFORM == 1
 			return defaultSerial();
 			#else
@@ -22,7 +22,7 @@ namespace mms{
 			if (pSerial[MMS_SER_LENGTH] != 0)
 				return defaultSerial();
 			for (int i = 0; i<MMS_SER_LENGTH; i++){
-				if ((pSerial[i] < 32) && (pSerial[i] > 126))
+				if ((pSerial[i] < 32) || (pSerial[i] > 126))		//printable characters only
 					return defaultSerial();
 			}
 			return reinterpret_cast<const char*>(pSerial);
