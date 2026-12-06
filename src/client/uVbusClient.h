@@ -260,6 +260,7 @@ namespace vbusSpike{
 						m.mirror = sdds::dyn::createStruct(m.alias,strlen(m.alias));
 						if (m.mirror){
 							m.mirror->setLoadState(sdds::dyn::TdynStruct::LoadState::unloaded);
+							m.mirror->setValuesPending(true);
 							Froot->addDescr(m.mirror);
 						}
 					}
@@ -295,6 +296,7 @@ namespace vbusSpike{
 					Fresetting = false;
 					_m.enums.clear();
 					_m.mirror->setLoadState(sdds::dyn::TdynStruct::LoadState::unloaded);
+					_m.mirror->setValuesPending(true);
 					if (wasLoaded) requestLoad(_m.mirror);
 				}
 #endif
@@ -412,7 +414,7 @@ namespace vbusSpike{
 				}
 #if SDDS_DYNAMIC_TREE
 				//a level being loaded stays unloaded
-				if (!_c.binding && _c.target && _c.target->isStruct() && _c.wantTypes && !_c.typesDone){
+				if (_c.role != Role::binding && !_c.binding && _c.target && _c.target->isStruct() && _c.wantTypes && !_c.typesDone){
 					auto s = static_cast<sdds::dyn::TdynStruct*>(_c.menuHandle());
 					if (s->loadState() == sdds::dyn::TdynStruct::LoadState::loading)
 						s->setLoadState(sdds::dyn::TdynStruct::LoadState::unloaded);
@@ -442,6 +444,20 @@ namespace vbusSpike{
 						kick(c);
 			}
 
+			/**
+			 * values of a struct of the mirror current or not (a server holds back the
+			 * first answer to a link request while they are not: TmenuHandle::valuesPending)
+			 */
+			void setValuesPending(Tconn& _c, bool _pending){
+#if SDDS_DYNAMIC_TREE
+				//only structs of the mirror (a stopped binding has no binding pointer any more, but its role)
+				if (_c.role == Role::binding || _c.binding || !_c.target || !_c.target->isStruct()) return;
+				static_cast<sdds::dyn::TdynStruct*>(_c.menuHandle())->setValuesPending(_pending);
+#else
+				(void)_c; (void)_pending;
+#endif
+			}
+
 			/** something went wrong: same connection again after the back off */
 			void fail(Tconn& _c){
 				_c.await = false;
@@ -450,7 +466,10 @@ namespace vbusSpike{
 					m->typeOwner = nullptr;
 					wakeTypeWaiters(*m);
 				}
-				if (_c.state == Cstate::active || _c.state == Cstate::link) _c.linkTime = NO_LINK;
+				if (_c.state == Cstate::active || _c.state == Cstate::link){
+					_c.linkTime = NO_LINK;
+					setValuesPending(_c,true);
+				}
 				_c.state = Cstate::idle;
 				_c.backoff = true;
 				_c.ev.setTimeEvent(_c.retry);
@@ -501,6 +520,7 @@ namespace vbusSpike{
 			}
 
 			void sendClose(Tconn& _c, TprotStream& _ps){
+				setValuesPending(_c,true);
 				_ps.setHeader(_c.member->addr,_c.serverPort,TvbusProtocoll::port_close);
 				_ps.writePort(portOf(_c));
 				_ps.setSendPending();
@@ -669,6 +689,7 @@ namespace vbusSpike{
 				if (_c.state == Cstate::link){
 					//no ack for a link request: linked with the first data
 					_c.state = Cstate::active;
+					setValuesPending(_c,false);		//the values of the other side are there now
 					_c.await = false;
 					_c.ev.reclaim();
 					_c.retry = Ttiming::RETRY_FIRST;
@@ -879,7 +900,10 @@ namespace vbusSpike{
 						d = sdds::dyn::create(static_cast<dtypes::uint8>(sdds::Ttype::STRING),opt,_name.c_str(),_name.length());
 					else{
 						auto s = sdds::dyn::createStruct(_name.c_str(),_name.length(),opt);
-						if (s) s->setLoadState(sdds::dyn::TdynStruct::LoadState::unloaded);
+						if (s){
+							s->setLoadState(sdds::dyn::TdynStruct::LoadState::unloaded);
+							s->setValuesPending(true);
+						}
 						d = s;
 					}
 				}
@@ -1276,6 +1300,7 @@ namespace vbusSpike{
 				c->wantFirst = static_cast<dtypes::uint8>(_first);
 				c->wantLast = static_cast<dtypes::uint8>(_last);
 				c->wantTime = _time;
+				if (_role != Role::string) setValuesPending(*c,true);		//current again with the first data of the (new) link
 				kick(*c);
 			}
 
@@ -1417,6 +1442,7 @@ namespace vbusSpike{
 							m.mirror = sdds::dyn::createStruct(m.alias,strlen(m.alias));
 							if (!m.mirror) continue;
 							m.mirror->setLoadState(sdds::dyn::TdynStruct::LoadState::unloaded);
+							m.mirror->setValuesPending(true);
 							Froot->addDescr(m.mirror);
 						}
 					}

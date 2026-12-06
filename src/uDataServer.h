@@ -208,6 +208,15 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 
  			_conn->setupLink(owner(),_msg.port(),l,lt);
 			setMsgRequest(_conn->FobjEvent.event(),true);
+#if SDDS_DYNAMIC_TREE
+			//a mirror without current values: on change they are sent when they arrive,
+			//a timed link starts with its first period
+			if (l.result()->isStruct() && l.menuHandle()->valuesPending()){
+				if (_conn->linkTime().isTimed())
+					_conn->FobjEvent.event()->setTimeEvent(_conn->linkTime().toMseconds());
+			}
+			else
+#endif
 			_conn->FobjEvent.signal(l.firstItemIdx(),l.lastItemIdx());
 			_conn->FdataThread.resetBusy();
 		}
