@@ -30,7 +30,11 @@
  */
 template <class _TprotStream, class _Tstream, class _Tnet = Tdhcp<_TprotStream>,
 	class _Tclient = vbusSpike::TnoClient<_TprotStream>>
-class TvbusSpikeBase : public Tthread, public TmenuHandle{
+class TvbusSpikeBase : public Tthread, public TmenuHandle
+#if SDDS_DYNAMIC_TREE
+	, public sdds::TtreeListener
+#endif
+{
 	Tmeta meta() override { return Tmeta{TYPE_ID,0,"NETWORK"}; }
 	public:
 		typedef _TprotStream TprotStream;
@@ -69,6 +73,19 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 		sdds_var(Tuint8,trace,0,0)
 #endif
 		Client& client(){ return Fclient; }
+
+#if SDDS_DYNAMIC_TREE
+		/**
+		 * nodes of the served tree are removed (e.g. a mirror rebuilt by a client): links
+		 * and type answers into the subtree stop, the ports stay open. The other side
+		 * learns about it by the tree checksum (keepalive) and links again.
+		 */
+		void onTreeEvent(sdds::TreeEvent _ev, Tdescr* _node) override {
+			if (_ev != sdds::TreeEvent::removing || !_node) return;
+			Fconnections.dropWithin(_node);
+			FdataServer.dropWithin(_node);
+		}
+#endif
 		Net& netRole(){ return Fnet; }
 
 		/*
@@ -89,6 +106,9 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 			{
 				Fstream->begin(&FevRx,&FevTxIdle);
 				Fnet.init(this);
+#if SDDS_DYNAMIC_TREE
+				sdds::TtreeListener::add(*this);
+#endif
 				Fconnections.init(this);
 				FdataServer.init(this);
 				Fclient.init(this);

@@ -20,6 +20,17 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 		typedef vbusSpike::Tconnection<TprotStream> Tconnection;
 	public:
 		TypeST FtypeST;
+
+#if SDDS_DYNAMIC_TREE
+		/** a type answer of port 0 into a subtree that is being removed stops */
+		void dropWithin(Tdescr* _node){
+			Tdescr* t = FtypeST.FtypeCurrItem;
+			if (t && t->isWithin(_node)){
+				FtypeST.FtypeCurrItem = nullptr;
+				FtypeST.Fevent.reclaim();
+			}
+		}
+#endif
 		void init(Tthread* _thread){
 			initEvent(FtypeST.Fevent,_thread);
 			setMsgRequest(&FtypeST.Fevent,true);

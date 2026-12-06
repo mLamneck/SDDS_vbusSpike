@@ -249,6 +249,25 @@ class Tconnections : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_
 			return conn;
 		}
 
+#if SDDS_DYNAMIC_TREE
+		/** links and type answers into a subtree that is being removed stop; the ports stay */
+		void dropWithin(Tdescr* _node){
+			for (auto i = 0; i < Fconnections.MAX_OBJECTS; i++){
+				auto conn = Fconnections.get(i);
+				if (conn->isFree()) continue;
+				Tdescr* obs = conn->FobjEvent.observedObj();
+				if (obs && obs->isWithin(_node)) conn->shutdown(false);
+#if VBUS_TYPE_REQ_PER_CONNECTION
+				Tdescr* t = conn->FtypeThread.FtypeCurrItem;
+				if (t && t->isWithin(_node)){
+					conn->FtypeThread.FtypeCurrItem = nullptr;
+					conn->FtypeThread.Fevent.reclaim();
+				}
+#endif
+			}
+		}
+#endif
+
 		Tconnection* getConnection(const Tport _port){
 			auto conn = Fconnections.get((int)_port-FIRST_PORT); 
 			if (!conn) return nullptr;
