@@ -156,8 +156,8 @@ namespace trace{
 		else{
 			TprotStream ps;
 			ps.init(const_cast<dtypes::uint8*>(_buf),static_cast<typename TprotStream::TmessageSize>(_len));
-			//if (ps.destiny().isBroadcast())
-			//	return;
+			if (ps.destiny().isBroadcast())
+				return;
 			l.addr(ps.destiny());
 			l.put(" <- ");
 			l.addr(ps.source());
