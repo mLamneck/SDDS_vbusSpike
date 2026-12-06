@@ -274,7 +274,13 @@ namespace vbusSpike{
 						if (m.mirror){
 							m.mirror->setLoadState(sdds::dyn::TdynStruct::LoadState::unloaded);
 							m.mirror->setValuesPending(true);
+							//appended: no index of the other members shifts, so it must not change
+							//the treeCS of a server offering the mirror (all its clients would
+							//relink); children added to a struct that is loading do not count
+							auto st = Froot->loadState();
+							Froot->setLoadState(sdds::dyn::TdynStruct::LoadState::loading);
 							Froot->addDescr(m.mirror);
+							Froot->setLoadState(st);
 						}
 					}
 #endif
