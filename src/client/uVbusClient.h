@@ -73,6 +73,11 @@ namespace vbusSpike{
 		static constexpr int WHOIS_TIME = 1000;
 		/** housekeeping */
 		static constexpr int TICK = 100;
+		/**
+		 * a server port nobody needs any more (level loaded, last observer gone) stays
+		 * open this long: who opens a struct usually observes it right after
+		 */
+		static constexpr int PORT_LINGER = 5000;
 	};
 
 	/**
@@ -143,6 +148,8 @@ namespace vbusSpike{
 				bool wantTypes = false;
 				bool typesDone = false;
 				bool kaPending = false;
+				bool lingering = false;				//server port not needed: closed at lingerStart + PORT_LINGER
+				TtickCount lingerStart = 0;
 				bool objLinked = false;
 				Tport serverPort = 0;
 				dtypes::uint16 retry = Ttiming::RETRY_FIRST;
@@ -328,6 +335,7 @@ namespace vbusSpike{
 					c.wantTypes = false;
 					c.typesDone = false;
 					c.kaPending = false;
+					c.lingering = false;
 					c.objLinked = false;
 					c.serverPort = 0;
 					c.retry = Ttiming::RETRY_FIRST;
@@ -1052,6 +1060,7 @@ namespace vbusSpike{
 				}
 
 				if (_c.wantTypes && !_c.typesDone){
+					_c.lingering = false;
 					if (TprotStream::Tvariant::TYPE_REQ_ON_PORT){
 						if (!_c.serverPort) return sendOpen(_c,_ps);
 					}
@@ -1064,6 +1073,7 @@ namespace vbusSpike{
 				}
 
 				if (_c.wantOn){
+					_c.lingering = false;
 					if (!_c.serverPort) return sendOpen(_c,_ps);
 					if (_c.state != Cstate::active || _c.linkFirst != _c.wantFirst || _c.linkLast != _c.wantLast || _c.linkTime != _c.wantTime)
 						return sendLinkReq(_c,_ps);
@@ -1084,6 +1094,17 @@ namespace vbusSpike{
 				}
 
 				if (_c.serverPort){
+					//not needed any more: keep the port (and a link) open for a while
+					if (!_c.lingering){
+						_c.lingering = true;
+						_c.lingerStart = now();
+					}
+					auto left = Ttiming::PORT_LINGER - static_cast<int>(static_cast<dtypes::TtickCount_signed>(now() - _c.lingerStart));
+					if (left > 0){
+						_c.ev.setTimeEvent(left);
+						return;
+					}
+					_c.lingering = false;
 					unlinkObj(_c);
 					_c.state = Cstate::close;
 					return sendClose(_c,_ps);
