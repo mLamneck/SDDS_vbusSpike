@@ -14,6 +14,19 @@ class Tdns{
 		typedef typename TprotStream::t_path_entry t_path_entry; 
 		typedef typename TprotStream::t_path_length t_path_length; 
 		typedef typename TprotStream::BinLocator TbinLocator;
+		typedef typename TprotStream::t_prot_error t_prot_error;
+
+		/** a name is missing in _parent: loading (partly loaded tree, requested) or invalid */
+		static t_prot_error missingError(TmenuHandle* _parent){
+#if SDDS_DYNAMIC_TREE
+			if (_parent->childrenPending()){
+				sdds::requestChildren(_parent);
+				return TvbusProtocoll::err_loading;
+			}
+#endif
+			(void)_parent;
+			return TvbusProtocoll::err_invalidPath;
+		}
 	public:
 		void handleDnsReq(TprotStream& _msg,  TmenuHandle* _root){
 			Tport clientPort = 0;
@@ -23,8 +36,9 @@ class Tdns{
 			//scan tree with bin path
 			auto pos = _msg.readPos();
 			TbinLocator l;
-			if (l.locate(_msg,_root) == TbinLocator::Tresult::isInvalid)
-				return _msg.buildErrMsg(TvbusProtocoll::err_invalidPath,clientPort);
+			auto res = l.locate(_msg,_root);
+			if (res != TbinLocator::Tresult::isStruct && res != TbinLocator::Tresult::isArray)
+				return _msg.buildErrMsg(TprotStream::pathError(res),clientPort);
 			
 			//move bin path to correct postion in output
 			_msg.setReadPos(pos);
@@ -63,7 +77,7 @@ class Tdns{
 				do{
 					auto token = t.next();
 					t_path_entry idx = parent->find(token,d);
-					if (!d) return _msg.buildErrMsg(TvbusProtocoll::err_invalidPath,clientPort);
+					if (!d) return _msg.buildErrMsg(missingError(parent),clientPort);
 					_msg.writeVal(idx);
 					if (t.curr() == '-'){
 						firstItemFound = true;
@@ -78,7 +92,7 @@ class Tdns{
 			if (firstItemFound){
 				auto token = t.next();
 				t_path_entry idx = parent->find(token,d);
-				if (!d) return _msg.buildErrMsg(TvbusProtocoll::err_invalidPath,clientPort);
+				if (!d) return _msg.buildErrMsg(missingError(parent),clientPort);
 				_msg.setReadPos(_msg.writePos()-sizeof(t_path_entry));
 				t_path_entry firstIdx = 0;
 				_msg.readVal(firstIdx);

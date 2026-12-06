@@ -162,7 +162,8 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 			if (_typeST.FtypeCurrItem) return  _msg.buildErrMsg(TvbusProtocoll::err_serverBusy,clientPort);
 
 			TbinLocator l;
-			switch (l.locate(_msg,_root))
+			auto res = l.locate(_msg,_root);
+			switch (res)
 			{
 				case TbinLocator::Tresult::isStruct:
 					startTypeThread(_typeST,_msg.source(),clientPort,l);
@@ -180,9 +181,9 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 					break;
 				}
 				
-				//reply with error in case of failure
+				//reply with error in case of failure (loading: partly loaded tree, ask again)
 				default:
-					_msg.buildErrMsg(TvbusProtocoll::err_invalidPath,clientPort);
+					_msg.buildErrMsg(TprotStream::pathError(res),clientPort);
 			}
 		}
 
@@ -196,8 +197,9 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 		void handleLinkRequest(TprotStream& _msg,  TmenuHandle* _root, Tconnection* _conn){
 			//reply with error for wrong path
 			TbinLocator l;
-			if (l.locate(_msg,_root) == TbinLocator::Tresult::isInvalid) 
-				return _msg.buildErrMsg(TvbusProtocoll::err_invalidPath,_conn->clientPort());
+			auto res = l.locate(_msg,_root);
+			if (res != TbinLocator::Tresult::isStruct && res != TbinLocator::Tresult::isArray) 
+				return _msg.buildErrMsg(TprotStream::pathError(res),_conn->clientPort());
 
 			dtypes::uint8 linkTime = 0;
 			sdds::TlinkTime lt;
@@ -310,7 +312,8 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 
 			//reply with error for wrong path
 			TbinLocator l;
-			switch (l.locate(_msg,_root)){
+			auto res = l.locate(_msg,_root);
+			switch (res){
 				case TbinLocator::Tresult::isStruct:
 					writeValuesToStruct(_msg,l.menuHandle(),l.firstItemIdx());
 					break;
@@ -340,7 +343,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 				}
 				
 				default:
-					return _msg.buildErrMsg(TvbusProtocoll::err_invalidPath,clientPort);
+					return _msg.buildErrMsg(TprotStream::pathError(res),clientPort);
 			}
 
 			_msg.setReturnHeader(clientPort);
@@ -359,7 +362,8 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 
 			//reply with error for wrong path
 			TbinLocator l;
-			switch (l.locate(_msg,_root)){
+			auto res = l.locate(_msg,_root);
+			switch (res){
 				case TbinLocator::Tresult::isStruct:
 					_msg.setReturnHeader(clientPort);
 					_msg.setWritePos(TprotStream::HEADER_SIZE);
@@ -375,7 +379,7 @@ class TdataServer : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_D
 				}
 				
 				default:
-					return _msg.buildErrMsg(TvbusProtocoll::err_invalidPath,clientPort);
+					return _msg.buildErrMsg(TprotStream::pathError(res),clientPort);
 			}
 		}
 

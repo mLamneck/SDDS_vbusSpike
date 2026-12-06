@@ -134,6 +134,8 @@ class TvbusProtocoll{
 		/**new error codes only in this codebase */
 		static constexpr auto err_invalidAddress	= 0xA0;
 		static constexpr auto err_noClientPort		= 0x9F;
+		/** the path goes into a struct that is being loaded (mirror of a client): ask again */
+		static constexpr auto err_loading			= 0x9E;
 };
 
 
@@ -369,6 +371,15 @@ class TvbusProtStream : public sdds::memUtils::TbufferStream{
 		}
 
 		constexpr TbufferPos length() { return FwritePos; }
+
+		/** error for a path BinLocator could not resolve: loading (partly loaded tree) or invalid */
+		static t_prot_error pathError(typename BinLocator::Tresult _res){
+#if SDDS_DYNAMIC_TREE
+			if (_res == BinLocator::Tresult::isPending) return TvbusProtocoll::err_loading;
+#endif
+			(void)_res;
+			return TvbusProtocoll::err_invalidPath;
+		}
 };
 
 /**

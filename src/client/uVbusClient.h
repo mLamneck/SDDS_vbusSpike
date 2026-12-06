@@ -830,6 +830,7 @@ namespace vbusSpike{
 						}
 						return pathInvalid(_c);
 					case TvbusProtocoll::err_serverBusy:
+					case TvbusProtocoll::err_loading:		//a mirror on the other side loads the struct
 					case TvbusProtocoll::err_noMorePorts:
 					default:
 						return fail(_c);

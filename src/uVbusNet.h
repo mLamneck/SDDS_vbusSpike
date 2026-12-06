@@ -148,11 +148,14 @@ namespace vbusSpike{
 			/**
 			 * structure of the served tree changed: tell the clients with a new checksum
 			 * (they relink). Other trees of the program (e.g. the mirror of a client)
-			 * do not count once setTree was called.
+			 * do not count once setTree was called. Neither do the children a struct
+			 * gets while it is being loaded (partly loaded tree): nobody could see
+			 * them before, nothing changes for the clients.
 			 */
 			void onTreeEvent(sdds::TreeEvent _ev, Tdescr* _node) override {
 				if (_ev != sdds::TreeEvent::added && _ev != sdds::TreeEvent::removing) return;
 				if (Ftree && !(_node && _node->isWithin(Ftree))) return;
+				if (_ev == sdds::TreeEvent::added && _node && _node->parent() && _node->parent()->childrenPending()) return;
 				treeCS = static_cast<dtypes::uint16>(treeCS + 1);
 			}
 #endif
