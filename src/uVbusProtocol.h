@@ -31,6 +31,20 @@
  * 	lost piece the node keeps a part of the new value, unreported, until the next
  * 	complete write. Default: 1 on the PC, 0 elsewhere.
  */
+/**
+ * VBUS_TRACE
+ * 1: the spike can write one line per message sent or received (uVbusTrace.h); on
+ * 	and off with the variable "trace" in its menu (start value: environment variable
+ * 	VBUS_TRACE=1 on the PC). Default: 1 on the PC, 0 elsewhere (no code, no variable).
+ */
+#ifndef VBUS_TRACE
+	#if MARKI_DEBUG_PLATFORM == 1
+		#define VBUS_TRACE 1
+	#else
+		#define VBUS_TRACE 0
+	#endif
+#endif
+
 #ifndef VBUS_STRING_BUFFER
 	#if MARKI_DEBUG_PLATFORM == 1
 		#define VBUS_STRING_BUFFER 1

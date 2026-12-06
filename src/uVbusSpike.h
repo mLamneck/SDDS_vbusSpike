@@ -10,6 +10,10 @@
 #include "uConnections.h"
 #include "uDns.h"
 #include "uDataServer.h"
+#if VBUS_TRACE
+	#include "uVbusTrace.h"
+	#include <stdlib.h>
+#endif
 
 /**
  * @brief vBus spike: serves a tree over the vBus protocol
@@ -60,6 +64,10 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 		DataServer FdataServer;
 		Client Fclient;
 	public:
+#if VBUS_TRACE
+		/** 1: one line per message sent or received (debug output) */
+		sdds_var(Tuint8,trace,0,0)
+#endif
 		Client& client(){ return Fclient; }
 		Net& netRole(){ return Fnet; }
 
@@ -84,6 +92,10 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 				Fconnections.init(this);
 				FdataServer.init(this);
 				Fclient.init(this);
+#if VBUS_TRACE && MARKI_DEBUG_PLATFORM == 1
+				const char* t = getenv("VBUS_TRACE");
+				if (t && t[0] == '1') trace = 1;
+#endif
 
 				/**
 				 * @brief make network public
@@ -104,8 +116,17 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 		virtual void sendMessage(dtypes::uint8* _buf, int size) = 0;
 		void sendMessage() {
 			Fps.source(Fnet.myAddr());
+#if VBUS_TRACE
+			traceMessage(true,Fps.buffer(),Fps.length());
+#endif
 			sendMessage(Fps.buffer(),Fps.length());
 		};
+
+#if VBUS_TRACE
+		void traceMessage(bool _tx, const dtypes::uint8* _buf, int _len){
+			if (trace) vbusSpike::trace::message<TprotStream>(name(),_tx,_buf,_len);
+		}
+#endif
 		void checkSendMessage(){ if (Fps.sendPending()) sendMessage(); }
 
 		void handleMessage(){
@@ -135,6 +156,9 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 		}
 
 		virtual bool readMessage(typename _Tstream::TmessageBufferRX* _msg){
+#if VBUS_TRACE
+			traceMessage(false,&_msg->data[0],_msg->length);
+#endif
 			Fps.init(&_msg->data[0],_msg->length);
 			handleMessage();			
 			if (Fps.sendPending()){
@@ -165,6 +189,9 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle{
 
 			if (msg->containsAnswer){
 				if (txBusy()) return false;
+#if VBUS_TRACE
+				traceMessage(true,&msg->data[0],msg->length);
+#endif
 				sendMessage(&msg->data[0],msg->length);
 				Fstream->ackMessage(msg);
 			}
