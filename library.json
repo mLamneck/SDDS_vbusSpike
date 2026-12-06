@@ -10,10 +10,10 @@
     "type": "git",
     "url": "https://github.com/mLamneck/SDDS_vbusSpike"
   },
-  "version": "0.0.0",
+  "version": "0.1.0",
   "frameworks": "*",
   "platforms": "*",
   "dependencies": [
-    { "name":"SDDS", "version": "https://github.com/mLamneck/SDDS"}
+    { "name":"SDDS", "version": "https://github.com/mLamneck/SDDS.git#v0.3.0"}
   ]
 }

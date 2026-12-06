@@ -1,6 +1,6 @@
 # vbusSpike
 
-`vbusSpike` is an extension of the [SDDS Library (Self-Describing Data Structures)](https://github.com/SDDS/sdds) that adds support for distributing data structures using a binary protocol. This library enables efficient communication and distribution of self-describing data structures in distributed systems and embedded applications.
+`vbusSpike` is an extension of the [SDDS Library (Self-Describing Data Structures)](https://github.com/mLamneck/SDDS) that adds support for distributing data structures using a binary protocol. This library enables efficient communication and distribution of self-describing data structures in distributed systems and embedded applications.
 
 Please note that this README is a work in progress. It currently provides basic definitions of the protocol, but a more detailed documentation will be added in the future.
 
@@ -15,7 +15,7 @@ Please note that this README is a work in progress. It currently provides basic 
 ### Prerequisites
 
 To use `vbusSpike`, you will need:
-- [SDDS Library](https://github.com/mLamneck/SDDS) installed.
+- [SDDS Library](https://github.com/mLamneck/SDDS), version 0.3.0, installed.
 
 
 ## Documentation
@@ -220,5 +220,5 @@ Contributions are welcome! Please open an issue or submit a pull request for any
 
 ## Acknowledgments
 
-- The [SDDS Library](https://github.com/SDDS/sdds) team for providing the foundational self-describing data structures.
+- The [SDDS Library](https://github.com/mLamneck/SDDS) team for providing the foundational self-describing data structures.
 - Special thanks to all contributors and the open-source community.
