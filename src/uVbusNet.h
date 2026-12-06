@@ -73,6 +73,7 @@ namespace vbusSpike{
 			Tevent Ftimer;		//state machine: ping, apply, reconnect watchdog
 			Tevent FevKa;		//keepalive
 			int Ftries = 0;
+			bool FqueryPending = false;	//query after applying: all members answer with a keepalive
 
 			TmenuHandle* Ftree = nullptr;	//the tree served (treeCS), nullptr: all trees
 			Taddr FmyAddr = Taddr::null();
@@ -115,6 +116,7 @@ namespace vbusSpike{
 				if (error == 0){
 					FnetAddr = TudpAddr(FmngAddr.ip(0),FmngAddr.ip(1),FmngAddr.ip(2),FmngAddr.ip(3),port);
 					state = Tstate::e::applied;
+					FqueryPending = true;
 					FevKa.setTimeEvent(0);
 					Ftimer.setTimeEvent(RECONNECT_TIME);
 				}
@@ -289,6 +291,15 @@ namespace vbusSpike{
 			void execute(Tevent* _ev, TprotStream& _ps){
 				if (_ev == &FevKa){
 					if (state != Tstate::e::applied) return;
+					if (FqueryPending){
+						//like the old programs after applying: the members of the net report
+						//themselves with a keepalive (the manager passes the broadcast on)
+						FqueryPending = false;
+						_ps.setHeader(TprotStream::ADDR_BROADCAST(),FmyAddr,0,TvbusProtocoll::dhcp_queryReq);
+						_ps.setSendPending();
+						FevKa.setTimeEvent(1);		//then the own keepalive
+						return;
+					}
 					writeAppInfo(_ps,TvbusProtocoll::dhcp_ka);
 					FevKa.setTimeEvent(KEEP_ALIVE_TIME);
 					return;

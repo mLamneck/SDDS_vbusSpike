@@ -23,7 +23,8 @@
  *
  * Two targets on the same chain:
  * - Mirror (SDDS_DYNAMIC_TREE, heap): mirror(name) gives a dynamic struct, every member
- *   becomes an unloaded struct below it. A struct is loaded when somebody needs its
+ *   becomes an unloaded struct below it (the mirror itself counts as loading for
+ *   MEMBER_SETTLE after the start: an unknown member may still report itself). A struct is loaded when somebody needs its
  *   children (sdds::requestChildren, Tlocator) or observes it; one level at a time,
  *   attached when complete. A text path that stops at an unloaded struct
  *   (sdds::requestPath, e.g. a dns request to the mirror) is loaded along by itself up
@@ -77,6 +78,12 @@ namespace vbusSpike{
 		static constexpr int WHOIS_TIME = 1000;
 		/** housekeeping */
 		static constexpr int TICK = 100;
+		/**
+		 * after the start the list of members is not complete yet (keepalive every 8 s,
+		 * the net role asks for them right after applying): a name below the mirror
+		 * that is not known gets err_loading instead of err_invalidPath for this long
+		 */
+		static constexpr int MEMBER_SETTLE = 9000;
 		/**
 		 * a server port nobody needs any more (level loaded, last observer gone) stays
 		 * open this long: who opens a struct usually observes it right after
@@ -196,6 +203,7 @@ namespace vbusSpike{
 
 			Tthread* Fthread = nullptr;
 			Tevent Ftick;
+			TtickCount Fstart = 0;		//init(): MEMBER_SETTLE from here
 			Tconn Fconns[N_CONN];
 			Tmember Fmembers[N_MEMBERS];
 			TvbusBinding* Fbindings = nullptr;
@@ -1183,6 +1191,10 @@ namespace vbusSpike{
 			 */
 
 			void tick(TprotStream& _ps){
+#if SDDS_DYNAMIC_TREE
+				if (Froot && Froot->childrenPending() && elapsed(Fstart,Ttiming::MEMBER_SETTLE))
+					Froot->setLoadState(sdds::dyn::TdynStruct::LoadState::loaded);		//members known
+#endif
 				for (auto& m : Fmembers)
 					if (m.used && elapsed(m.lastSeen,Ttiming::MEMBER_TIMEOUT)) removeMember(m);
 
@@ -1509,6 +1521,7 @@ namespace vbusSpike{
 
 			void init(Tthread* _thread){
 				Fthread = _thread;
+				Fstart = now();
 				initEvent(Ftick,_thread,FIRST_PORT);
 				Ftick.setTimeEvent(Ttiming::TICK);
 				for (auto& c : Fconns){
@@ -1531,6 +1544,9 @@ namespace vbusSpike{
 				if (!Froot){
 					Froot = sdds::dyn::createStruct(_name,strlen(_name));
 					if (Froot){
+						//members still coming in (MEMBER_SETTLE): unknown names are not invalid yet
+						if (!elapsed(Fstart,Ttiming::MEMBER_SETTLE) || !Fthread)
+							Froot->setLoadState(sdds::dyn::TdynStruct::LoadState::loading);
 						for (auto& m : Fmembers){
 							if (!m.used || m.mirror) continue;
 							m.mirror = sdds::dyn::createStruct(m.alias,strlen(m.alias));
