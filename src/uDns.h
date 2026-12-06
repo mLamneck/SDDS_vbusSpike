@@ -16,15 +16,20 @@ class Tdns{
 		typedef typename TprotStream::BinLocator TbinLocator;
 		typedef typename TprotStream::t_prot_error t_prot_error;
 
-		/** a name is missing in _parent: loading (partly loaded tree, requested) or invalid */
-		static t_prot_error missingError(TmenuHandle* _parent){
+		/**
+		 * a name (_token) is missing in _parent: loading (partly loaded tree, requested
+		 * together with the rest of the path from _token on, so that the owner can load
+		 * along it) or invalid
+		 */
+		static t_prot_error missingError(TmenuHandle* _parent, TsubStringRef& _token, TsubStringRef& _path){
 #if SDDS_DYNAMIC_TREE
 			if (_parent->childrenPending()){
-				sdds::requestChildren(_parent);
+				const char* end = _path.c_str() + _path.length();
+				sdds::requestPath(_parent,_token.c_str(),static_cast<int>(end - _token.c_str()));
 				return TvbusProtocoll::err_loading;
 			}
 #endif
-			(void)_parent;
+			(void)_parent; (void)_token; (void)_path;
 			return TvbusProtocoll::err_invalidPath;
 		}
 	public:
@@ -77,7 +82,7 @@ class Tdns{
 				do{
 					auto token = t.next();
 					t_path_entry idx = parent->find(token,d);
-					if (!d) return _msg.buildErrMsg(missingError(parent),clientPort);
+					if (!d) return _msg.buildErrMsg(missingError(parent,token,pathStr),clientPort);
 					_msg.writeVal(idx);
 					if (t.curr() == '-'){
 						firstItemFound = true;
@@ -92,7 +97,7 @@ class Tdns{
 			if (firstItemFound){
 				auto token = t.next();
 				t_path_entry idx = parent->find(token,d);
-				if (!d) return _msg.buildErrMsg(missingError(parent),clientPort);
+				if (!d) return _msg.buildErrMsg(missingError(parent,token,pathStr),clientPort);
 				_msg.setReadPos(_msg.writePos()-sizeof(t_path_entry));
 				t_path_entry firstIdx = 0;
 				_msg.readVal(firstIdx);
@@ -105,6 +110,11 @@ class Tdns{
 			//sub
 			//sub/
 			else if (d->isStruct() || d->isArray()){
+#if SDDS_DYNAMIC_TREE
+				//a struct not loaded yet: its types are asked for next
+				if (d->isStruct() && static_cast<Tstruct*>(d)->value()->childrenPending())
+					sdds::requestChildren(d);
+#endif
 				_msg.writePathEntry(0);
 				_msg.writePathEntry(dtypes::high<t_path_entry>());
 			}

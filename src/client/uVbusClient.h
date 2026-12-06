@@ -25,8 +25,12 @@
  * - Mirror (SDDS_DYNAMIC_TREE, heap): mirror(name) gives a dynamic struct, every member
  *   becomes an unloaded struct below it. A struct is loaded when somebody needs its
  *   children (sdds::requestChildren, Tlocator) or observes it; one level at a time,
- *   attached when complete. A struct with observers gets a link over the range of all
- *   observers; link time: on change if one observer wants it (or has no wish), else
+ *   attached when complete. A text path that stops at an unloaded struct
+ *   (sdds::requestPath, e.g. a dns request to the mirror) is loaded along by itself up
+ *   to the struct it ends with. A server port nobody needs any more (no link) is taken
+ *   over by the next connection to the same member: a menu opened level by level and
+ *   observed afterwards goes over one port. A struct with observers gets a link over
+ *   the range of all observers; link time: on change if one observer wants it (or has no wish), else
  *   the shortest timed wish; entries with limitUpdate get their own timed link.
  *   Strings get their own link while observed, written over it in pieces.
  * - Binding (TvbusBinding): a local static struct, type description compared message
@@ -182,6 +186,7 @@ namespace vbusSpike{
 				Tdescr** slots = nullptr;			//entries of the level being loaded
 				sdds::dyn::TgrowBuffer buf{1024};	//enum being loaded, string value
 				sdds::dyn::TgrowBuffer name{256};	//name of the enum being loaded
+				sdds::dyn::TgrowBuffer ahead{255};	//rest of a wanted path below the level being loaded (wantPath)
 #endif
 				bool hasWrite(){ return wrFirst <= wrLast; }
 				bool isReceived(int _i){ return (received[_i >> 3] & (1 << (_i & 7))) != 0; }
@@ -323,32 +328,36 @@ namespace vbusSpike{
 			 * connections
 			 */
 
+			void initConn(Tconn& c, Tmember* _m, Tdescr* _target, Role _role){
+				c.member = _m;
+				c.target = _target;
+				c.binding = nullptr;
+				c.role = _role;
+				c.state = Cstate::idle;
+				c.await = false;
+				c.backoff = false;
+				c.pathKnown = false;
+				c.wantTypes = false;
+				c.typesDone = false;
+				c.kaPending = false;
+				c.lingering = false;
+				c.objLinked = false;
+				c.serverPort = 0;
+				c.retry = Ttiming::RETRY_FIRST;
+				c.closeTries = 0;
+				c.lastRx = c.lastTx = now();
+				c.pathLen = 0;
+				c.wantOn = false;
+				c.linkTime = NO_LINK;
+				c.wrFirst = 1; c.wrLast = 0;
+				c.msgCnt = 0;
+				resetTypes(c);
+			}
+
 			Tconn* allocConn(Tmember* _m, Tdescr* _target, Role _role){
 				for (auto& c : Fconns){
 					if (c.state != Cstate::free) continue;
-					c.member = _m;
-					c.target = _target;
-					c.binding = nullptr;
-					c.role = _role;
-					c.state = Cstate::idle;
-					c.await = false;
-					c.backoff = false;
-					c.pathKnown = false;
-					c.wantTypes = false;
-					c.typesDone = false;
-					c.kaPending = false;
-					c.lingering = false;
-					c.objLinked = false;
-					c.serverPort = 0;
-					c.retry = Ttiming::RETRY_FIRST;
-					c.closeTries = 0;
-					c.lastRx = c.lastTx = now();
-					c.pathLen = 0;
-					c.wantOn = false;
-					c.linkTime = NO_LINK;
-					c.wrFirst = 1; c.wrLast = 0;
-					c.msgCnt = 0;
-					resetTypes(c);
+					initConn(c,_m,_target,_role);
 					return &c;
 				}
 				return nullptr;
@@ -362,6 +371,7 @@ namespace vbusSpike{
 				_c.enumActive = false;
 #if SDDS_DYNAMIC_TREE
 				dropSlots(_c);
+				_c.ahead.free();
 #endif
 			}
 
@@ -1064,6 +1074,14 @@ namespace vbusSpike{
 				s->setLoadState(sdds::dyn::TdynStruct::LoadState::loaded);
 				updateLinks(s);
 				kick(_c);
+				if (_c.ahead.size()){
+					//go on along the wanted path (may take over this connection: nothing of _c after this)
+					char rest[256];
+					int len = _c.ahead.size();
+					memcpy(rest,_c.ahead.data(),len);
+					_c.ahead.free();
+					wantPath(s,rest,len);
+				}
 #endif
 			}
 
@@ -1263,15 +1281,84 @@ namespace vbusSpike{
 				return false;
 			}
 
+			/** a connection with a server port of _m that nobody needs any more (lingering, no link) */
+			bool reusable(Tconn& _c, Tmember* _m){
+				return _c.state == Cstate::idle && _c.member == _m && _c.serverPort && !_c.await && !_c.backoff
+					&& !_c.binding && _c.role != Role::binding && !_c.objLinked && _c.linkTime == NO_LINK
+					&& !_c.wantOn && !(_c.wantTypes && !_c.typesDone);
+			}
+
+			/**
+			 * a connection for _target (struct or string of the mirror) with its path: a
+			 * server port of the same member that nobody needs any more is taken over (with
+			 * its connection: the server knows our port), so that opening a menu level by
+			 * level and observing what was opened goes over one port; else a free one.
+			 * nullptr: none free or no path
+			 */
+			Tconn* takeConn(Tmember* _m, Tdescr* _target, Role _role){
+				Tconn* c = nullptr;
+				for (auto& r : Fconns){
+					if (!reusable(r,_m)) continue;
+					Tport sp = r.serverPort;
+					freeConn(r);
+					initConn(r,_m,_target,_role);
+					r.serverPort = sp;
+					c = &r;
+					break;
+				}
+				if (!c) c = allocConn(_m,_target,_role);
+				if (!c) return nullptr;
+				if (pathOf(_target,*_m,*c)) return c;
+				if (c->serverPort){
+					//nothing wanted: lingers and closes its port
+					c->target = nullptr;
+					kick(*c);
+				}
+				else freeConn(*c);
+				return nullptr;
+			}
+
+			/**
+			 * a path below _s is wanted (_rest: rest of a text path, starting with the name
+			 * missing in _s): load the levels along it one after the other without waiting
+			 * for the next request, including the struct the path ends with (its types are
+			 * usually asked for next). Stops at a name that is not there or not a struct.
+			 */
+			void wantPath(sdds::dyn::TdynStruct* _s, const char* _rest, int _len){
+				for (int depth = 0; _s && depth <= MAX_DEPTH; depth++){
+					if (_s->loadState() != sdds::dyn::TdynStruct::LoadState::loaded){
+						requestLoad(_s);
+						Tconn* c = connFor(_s,Role::main);
+						if (!c || !c->wantTypes || c->typesDone) return;
+						c->ahead.clear();
+						for (int i = 0; i<_len; i++){
+							if (!c->ahead.push(_rest[i])){ c->ahead.free(); break; }
+						}
+						return;
+					}
+					int n = 0;
+					while (n < _len && _rest[n] != '/' && _rest[n] != '-' && _rest[n] != '.' && _rest[n] != '=' && _rest[n] != '?') n++;
+					if (n == 0) return;
+					TsubStringRef name(_rest,n);
+					Tdescr* d = _s->find(name);
+					if (!d || !d->isStruct()) return;
+					_s = static_cast<sdds::dyn::TdynStruct*>(static_cast<Tstruct*>(d)->value());
+					if (n < _len && _rest[n] == '/'){
+						_rest += n+1;
+						_len -= n+1;
+					}
+					else _len = 0;		//the path ends with this struct (or goes on with a range in it)
+				}
+			}
+
 			void requestLoad(sdds::dyn::TdynStruct* _s){
 				if (_s->loadState() != sdds::dyn::TdynStruct::LoadState::unloaded) return;
 				Tmember* m = memberOf(_s);
 				if (!m) return;
 				Tconn* c = connFor(_s,Role::main);
 				if (!c){
-					c = allocConn(m,_s,Role::main);
+					c = takeConn(m,_s,Role::main);
 					if (!c) return;		//no connection free: stays unloaded, asked for again later
-					if (!pathOf(_s,*m,*c)){ freeConn(*c); return; }
 				}
 				c->wantTypes = true;
 				c->typesDone = false;
@@ -1290,9 +1377,8 @@ namespace vbusSpike{
 					return;
 				}
 				if (!c){
-					c = allocConn(&_m,_target,_role);
+					c = takeConn(&_m,_target,_role);
 					if (!c) return;
-					if (!pathOf(_target,_m,*c)){ freeConn(*c); return; }
 					c->typesDone = true;
 				}
 				if (c->wantOn && c->wantFirst == _first && c->wantLast == _last && c->wantTime == _time) return;
@@ -1390,6 +1476,14 @@ namespace vbusSpike{
 					auto mh = static_cast<Tstruct*>(_node)->value();
 					if (mh != Froot) requestLoad(static_cast<sdds::dyn::TdynStruct*>(mh));
 				}
+			}
+
+			void onPathRequested(Tdescr* _struct, const char* _rest, int _len) override {
+				if (!Froot || !_struct || Fresetting) return;
+				if (_struct == Froot || !_struct->isWithin(Froot)) return;
+				auto mh = static_cast<Tstruct*>(_struct)->value();
+				if (mh == Froot) return;
+				wantPath(static_cast<sdds::dyn::TdynStruct*>(mh),_rest,_len);
 			}
 #endif
 
