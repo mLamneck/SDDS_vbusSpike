@@ -5,13 +5,19 @@
  * @file uVbusTrace.h
  * @brief one line per vBus message sent or received (debug output, VBUS_TRACE)
  *
- *   <ms> vbus <spike> rx|tx <dst> <- <src> port <port> func <func> <name> | <payload hex>
+ *   rx|tx <hh:mm:ss.zzz> vbus <spike> <dst> <- <src> port <port> func <func> <name> | <payload hex>
  *
+ * Time: time of day on the PC, else time since the start. The text of a dns request
+ * is shown in quotes after the hex bytes of its binary part.
  * Built without printf (works on every platform); written with debug::write.
  * A first step: a general logging concept (levels, targets, per component) is open.
  */
 
 #include "uVbusProtocol.h"
+#if MARKI_DEBUG_PLATFORM
+	#include <chrono>
+	#include <ctime>
+#endif
 
 namespace vbusSpike{
 namespace trace{
@@ -39,6 +45,26 @@ namespace trace{
 				int n = 0;
 				do { d[n++] = static_cast<char>('0' + _v % 10); _v /= 10; } while (_v && n < 10);
 				while (n) put(d[--n]);
+			}
+			/** at least _digits digits (leading zeros) */
+			void dec(dtypes::uint32 _v, int _digits){
+				dtypes::uint32 lim = 1;
+				for (int i = 1; i<_digits; i++){
+					lim *= 10;
+					if (_v < lim) put('0');
+				}
+				dec(_v);
+			}
+			/** hh:mm:ss.zzz */
+			void time(dtypes::uint32 _h, dtypes::uint32 _m, dtypes::uint32 _s, dtypes::uint32 _ms){
+				dec(_h,2); put(':'); dec(_m,2); put(':'); dec(_s,2); put('.'); dec(_ms,3);
+			}
+			/** printable characters as they are, others as \xHH */
+			void text(const dtypes::uint8* _p, int _n){
+				for (int i = 0; i<_n; i++){
+					if (_p[i] >= 0x20 && _p[i] < 0x7F && _p[i] != '"' && _p[i] != '\\') put(static_cast<char>(_p[i]));
+					else{ put('\\'); put('x'); hex(_p[i],2); }
+				}
 			}
 			void addr(const T485addr& _a){ hex(_a.raw(),2); }
 			void addr(const TudpAddr& _a){
@@ -83,14 +109,45 @@ namespace trace{
 		}
 	}
 
+	/** time of day on the PC, else time since the start */
+	inline void putTime(Tline& _l){
+#if MARKI_DEBUG_PLATFORM
+		auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+		std::time_t s = static_cast<std::time_t>(ms / 1000);
+		std::tm* t = std::localtime(&s);
+		if (t){
+			_l.time(static_cast<dtypes::uint32>(t->tm_hour),static_cast<dtypes::uint32>(t->tm_min),
+				static_cast<dtypes::uint32>(t->tm_sec),static_cast<dtypes::uint32>(ms % 1000));
+			return;
+		}
+#endif
+		dtypes::uint32 up = sdds::sysTime::tickCount();
+		_l.time(up / 3600000,(up / 60000) % 60,(up / 1000) % 60,up % 1000);
+	}
+
+	/**
+	 * bytes of a dns request before its text (client port, binary path), -1: not a
+	 * complete dns request
+	 */
+	template <class TprotStream>
+	int dnsTextOfs(const dtypes::uint8* _payload, int _n){
+		int ofs = sizeof(typename TprotStream::t_prot_port);
+		if (_n < ofs + static_cast<int>(sizeof(typename TprotStream::t_path_length))) return -1;
+		typename TprotStream::t_path_length len = 0;
+		memcpy(&len,_payload + ofs,sizeof(len));
+		ofs += sizeof(len) + len*sizeof(typename TprotStream::t_path_entry);
+		return ofs <= _n ? ofs : -1;
+	}
+
 	/** write one line for a message (_maxPayload bytes of payload at most) */
 	template <class TprotStream>
 	void message(const char* _spike, bool _tx, const dtypes::uint8* _buf, int _len, int _maxPayload = 48){
 		Tline l;
-		l.dec(sdds::sysTime::tickCount());
+		l.put(_tx ? "tx " : "rx ");
+		putTime(l);
 		l.put(" vbus ");
 		l.put(_spike);
-		l.put(_tx ? " tx " : " rx ");
+		l.put(' ');
 		if (_len < TprotStream::HEADER_SIZE){
 			l.put("short message, ");
 			l.dec(static_cast<dtypes::uint32>(_len));
@@ -99,6 +156,8 @@ namespace trace{
 		else{
 			TprotStream ps;
 			ps.init(const_cast<dtypes::uint8*>(_buf),static_cast<typename TprotStream::TmessageSize>(_len));
+			//if (ps.destiny().isBroadcast())
+			//	return;
 			l.addr(ps.destiny());
 			l.put(" <- ");
 			l.addr(ps.source());
@@ -110,11 +169,19 @@ namespace trace{
 			l.put(funcName(ps.func()));
 			l.put(" |");
 			int n = _len - TprotStream::HEADER_SIZE;
-			for (int i = 0; i<n && i<_maxPayload; i++){
+			const dtypes::uint8* payload = _buf + TprotStream::HEADER_SIZE;
+			int textOfs = ps.func() == TvbusProtocoll::dns_req ? dnsTextOfs<TprotStream>(payload,n) : -1;
+			int nHex = textOfs >= 0 ? textOfs : n;
+			for (int i = 0; i<nHex && i<_maxPayload; i++){
 				l.put(' ');
-				l.hex(_buf[TprotStream::HEADER_SIZE + i],2);
+				l.hex(payload[i],2);
 			}
-			if (n > _maxPayload) l.put(" ...");
+			if (nHex > _maxPayload) l.put(" ...");
+			if (textOfs >= 0){
+				l.put(" \"");
+				l.text(payload + textOfs,n - textOfs);
+				l.put('"');
+			}
 		}
 		debug::write("%s\n",l.c_str());
 	}
