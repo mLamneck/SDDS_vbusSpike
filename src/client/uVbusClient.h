@@ -1415,7 +1415,10 @@ namespace vbusSpike{
 				c->wantFirst = static_cast<dtypes::uint8>(_first);
 				c->wantLast = static_cast<dtypes::uint8>(_last);
 				c->wantTime = _time;
-				if (_role != Role::string) setValuesPending(*c,true);		//current again with the first data of the (new) link
+				//current again with the first data of the new link; a link still active with
+				//the same range and time (lingering, observed again) is not requested again
+				bool same = c->state == Cstate::active && c->linkFirst == c->wantFirst && c->linkLast == c->wantLast && c->linkTime == c->wantTime;
+				if (_role != Role::string && !same) setValuesPending(*c,true);
 				kick(*c);
 			}
 
