@@ -16,9 +16,8 @@
  *   spike.open("MPIC VBUS Connector");        // device description (or a part of it)
  *
  * The PC gets its bus address by DHCP like a module (Tdhcp); the alias names it in the
- * dhcp request and in the keepalives. Every time the device is opened after something
- * was sent (device missing at the start, lost and back) dhcp starts again without an
- * address. A client part (vbusSpike::TvbusClient) works as on
+ * dhcp request and in the keepalives. Every time the stream gets connected (USB module
+ * answered the probe, also after a loss) dhcp starts again without an address. A client part (vbusSpike::TvbusClient) works as on
  * UDP, e.g. with a mirror of all modules:
  *
  *   typedef vbusSpike::TvbusClient<Tvbus485ProtStream,32,32> TbusClient;
@@ -236,6 +235,27 @@ namespace vbusSpike{
 
 			const char* name(){ return Fname.c_str(); }
 			const char* lastError(){ return FlastError.c_str(); }
+
+			/** read() with another timeout (probe) */
+			int readFor(dtypes::uint8* _buf, int _size, int _timeout){
+				int t = FreadTimeout;
+				FreadTimeout = _timeout;
+#ifdef _WIN32
+				COMMTIMEOUTS to;
+				memset(&to,0,sizeof(to));
+				to.ReadIntervalTimeout = MAXDWORD;
+				to.ReadTotalTimeoutMultiplier = MAXDWORD;
+				to.ReadTotalTimeoutConstant = static_cast<DWORD>(_timeout);
+				SetCommTimeouts(Fh,&to);
+#endif
+				int n = read(_buf,_size);
+				FreadTimeout = t;
+#ifdef _WIN32
+				to.ReadTotalTimeoutConstant = static_cast<DWORD>(t);
+				SetCommTimeouts(Fh,&to);
+#endif
+				return n;
+			}
 
 			/** @return bytes read, 0 after the read timeout, -1 if the device is lost */
 			int read(dtypes::uint8* _buf, int _size){
@@ -514,6 +534,16 @@ namespace vbusSpike{
 			const char* name(){ return Fdescr.c_str(); }
 			const char* lastError(){ return FlastError.c_str(); }
 
+			/** read() with another timeout (probe) */
+			int readFor(dtypes::uint8* _buf, int _size, int _timeout){
+				auto lib = Td2xxLib::get();
+				if (!Fh || !lib) return -1;
+				lib->setTimeouts(Fh,static_cast<dtypes::uint32>(_timeout),1000);
+				int n = read(_buf,_size);
+				lib->setTimeouts(Fh,static_cast<dtypes::uint32>(FreadTimeout),1000);
+				return n;
+			}
+
 			/** @return bytes read, 0 after the read timeout, -1 if the device is lost */
 			int read(dtypes::uint8* _buf, int _size){
 				auto lib = Td2xxLib::get();
@@ -550,7 +580,15 @@ namespace vbusSpike{
 	 * set), decodes them and puts them into a ring of buffers; then it signals a
 	 * TisrEvent like a receive interrupt. Broken frames are counted and dropped, a
 	 * single byte 0x86 (bus acknowledge) is ignored. When the device is lost, the
-	 * thread opens it again every REOPEN_TIME ms. Own messages that come back (if the
+	 * thread opens it again every REOPEN_TIME ms.
+	 *
+	 * Connected: after opening, the thread sends a probe (port 0xFF, func 0x01, as the
+	 * old vUsbHost in checkBusTraffic) every PROBE_REPEAT ms; the USB module answers it
+	 * itself with an error (func 0xFE, err_invalidPort 0xFE). Only then the stream counts
+	 * as connected (the USB module may still be starting: its bootloader reports right
+	 * after plugging in): messages are passed on and sent, the owner gets the event of
+	 * onOpened(). No answer within PROBE_TIME: closed, opened again later. Without the
+	 * probe (setProbe(false), e.g. a direct line in a test) connected right away. Own messages that come back (if the
 	 * USB module echoes them) are dropped by the spike: only it knows the own address.
 	 *
 	 * Sending writes the frame to the port at once: the spike never waits (back pressure
@@ -565,6 +603,8 @@ namespace vbusSpike{
 			static constexpr dtypes::uint8 ACK = 0x86;
 			static constexpr int MIN_MSG = 5;		//ctrl, dst, src, port, func
 			static constexpr int REOPEN_TIME = 1000;
+			static constexpr int PROBE_TIME = 1000;
+			static constexpr int PROBE_REPEAT = 30;
 
 			struct TmessageBufferRX{
 				bool containsAnswer = false;
@@ -583,6 +623,8 @@ namespace vbusSpike{
 				std::atomic<dtypes::uint32> overruns{0};	//all buffers full, message dropped
 				std::atomic<dtypes::uint32> reopens{0};		//device opened again after a loss
 				std::atomic<dtypes::uint32> txErrors{0};	//write failed
+				std::atomic<dtypes::uint32> notConnected{0};	//not sent: not connected
+				std::atomic<dtypes::uint32> probeFails{0};	//no answer to the probe
 			};
 
 		private:
@@ -599,6 +641,9 @@ namespace vbusSpike{
 			std::thread Freceiver;
 			std::atomic<bool> Frunning{false};
 			std::atomic<bool> FwantOpen{false};
+			std::atomic<bool> Fconnected{false};
+			std::atomic<bool> FneedProbe{false};	//opened, probe still to do (receiver thread)
+			bool Fprobe = true;
 			Tstats Fstats;
 
 			void handleFrame(const dtypes::uint8* _frame, int _len){
@@ -630,14 +675,30 @@ namespace vbusSpike{
 						std::lock_guard<std::mutex> lock(FportMutex);
 						if (FwantOpen && !Fport.isOpen() && Fport.reopen()){
 							Fstats.reopens++;
-							FevOpened.signal();
+							FneedProbe = true;
 						}
 						frameLen = 0;
 						tooLong = false;
 						continue;
 					}
+					if (FneedProbe){
+						FneedProbe = false;
+						frameLen = 0;
+						tooLong = false;
+						if (!Fprobe || probe()){
+							Fconnected = true;
+							FevOpened.signal();
+						}
+						else{
+							Fstats.probeFails++;
+							std::lock_guard<std::mutex> lock(FportMutex);
+							Fport.close();
+						}
+						continue;
+					}
 					int n = Fport.read(chunk,sizeof(chunk));
 					if (n < 0){
+						Fconnected = false;
 						std::lock_guard<std::mutex> lock(FportMutex);
 						Fport.close();
 						continue;
@@ -654,6 +715,47 @@ namespace vbusSpike{
 						}
 					}
 				}
+			}
+
+			static constexpr int PROBE_LEN = 6;
+			static const dtypes::uint8* probeMsg(){
+				//ctrl, dst FF, src FF, port FF, func 01, one data byte
+				static const dtypes::uint8 m[PROBE_LEN] = {0x00,0xFF,0xFF,0xFF,0x01,0x00};
+				return m;
+			}
+
+			/** the answer of the USB module: an error 0xFE (port and source not checked) */
+			static bool isProbeAnswer(const dtypes::uint8* _m, int _len){
+				return _len >= 6 && _m[4] == TvbusProtocoll::func_error && _m[5] == TvbusProtocoll::err_invalidPort;
+			}
+
+			/** receiver thread: probe until the USB module answers (true) or PROBE_TIME */
+			bool probe(){
+				dtypes::uint8 frame[FRAME_SIZE];
+				int probeFrameLen = com7::encrypt(probeMsg(),PROBE_LEN,frame,sizeof(frame));
+				dtypes::uint8 rx[FRAME_SIZE];
+				int rxLen = 0;
+				auto start = std::chrono::steady_clock::now();
+				auto lastSent = start - std::chrono::milliseconds(int(PROBE_REPEAT));
+				while (Frunning && std::chrono::steady_clock::now() - start < std::chrono::milliseconds(int(PROBE_TIME))){
+					if (std::chrono::steady_clock::now() - lastSent >= std::chrono::milliseconds(int(PROBE_REPEAT))){
+						std::lock_guard<std::mutex> lock(FportMutex);
+						if (!Fport.write(frame,probeFrameLen)) return false;
+						lastSent = std::chrono::steady_clock::now();
+					}
+					dtypes::uint8 chunk[64];
+					int n = Fport.readFor(chunk,sizeof(chunk),PROBE_REPEAT);
+					if (n < 0) return false;
+					for (int i = 0; i < n; i++){
+						if (rxLen < FRAME_SIZE) rx[rxLen++] = chunk[i];
+						if (!(chunk[i] & 0x80)) continue;
+						dtypes::uint8 plain[FRAME_SIZE];
+						int len = com7::decrypt(rx,static_cast<dtypes::uint8>(rxLen),plain,sizeof(plain));
+						rxLen = 0;
+						if (len > 0 && isProbeAnswer(plain,len)) return true;
+					}
+				}
+				return false;
 			}
 
 			void stopReceiver(){
@@ -676,7 +778,12 @@ namespace vbusSpike{
 				else if (_ev == &FevOpened && FevOpenedNotify) FevOpenedNotify->signal();
 			}
 
-			/** _ev is signalled (in the scheduler) whenever the device was opened */
+			/** false: connected right after opening, without the probe (a direct line) */
+			void setProbe(bool _probe){ Fprobe = _probe; }
+			/** device open and the USB module answered the probe */
+			bool isConnected(){ return Fconnected; }
+
+			/** _ev is signalled (in the scheduler) whenever the stream got connected */
 			void onOpened(Tevent* _ev){ FevOpenedNotify = _ev; }
 
 			_Tport& port(){ return Fport; }
@@ -694,8 +801,9 @@ namespace vbusSpike{
 					std::lock_guard<std::mutex> lock(FportMutex);
 					ok = Fport.open(_args...);
 					FwantOpen = true;
+					Fconnected = false;
+					if (ok) FneedProbe = true;
 				}
-				if (ok) FevOpened.signal();
 				if (!Frunning){
 					Frunning = true;
 					Freceiver = std::thread(&TserialMessageStream::receiverLoop,this);
@@ -711,8 +819,9 @@ namespace vbusSpike{
 					std::lock_guard<std::mutex> lock(FportMutex);
 					ok = Fport.openFd(_fd);
 					FwantOpen = false;
+					Fconnected = false;
+					if (ok) FneedProbe = true;
 				}
-				if (ok) FevOpened.signal();
 				if (!Frunning){
 					Frunning = true;
 					Freceiver = std::thread(&TserialMessageStream::receiverLoop,this);
@@ -723,6 +832,7 @@ namespace vbusSpike{
 
 			void close(){
 				FwantOpen = false;
+				Fconnected = false;
 				stopReceiver();
 				std::lock_guard<std::mutex> lock(FportMutex);
 				Fport.close();
@@ -756,6 +866,7 @@ namespace vbusSpike{
 				dtypes::uint8 frame[FRAME_SIZE];
 				auto len = com7::encrypt(_buf,static_cast<dtypes::uint8>(_size),frame,sizeof(frame));
 				if (len <= 0) return;
+				if (!Fconnected){ Fstats.notConnected++; return; }
 				std::lock_guard<std::mutex> lock(FportMutex);
 				if (!Fport.write(frame,len)) Fstats.txErrors++;
 			}
@@ -806,19 +917,17 @@ class TvbusSpikeSerialT : private vbusSpike::TserialStreamHolder<_Tport>,
 		 * @return device opened right now (else: port().lastError())
 		 */
 		template <class... Targs>
-		bool open(Targs... _args){
-			FrestartOnOpen = Fsent > 0;
-			return FserialStream.open(_args...);
-		}
+		bool open(Targs... _args){ return FserialStream.open(_args...); }
 #ifndef _WIN32
 		/** TserialPort only: an open file descriptor (test: one side of a pty) */
-		bool openFd(int _fd){
-			FrestartOnOpen = Fsent > 0;
-			return FserialStream.openFd(_fd);
-		}
+		bool openFd(int _fd){ return FserialStream.openFd(_fd); }
 #endif
 		void close(){ FserialStream.close(); }
 		bool isOpen(){ return FserialStream.isOpen(); }
+		/** open and the USB module answered (see TserialMessageStream) */
+		bool isConnected(){ return FserialStream.isConnected(); }
+		/** false: no probe after opening (a direct line without USB module, test) */
+		void setProbe(bool _probe){ FserialStream.setProbe(_probe); }
 		_Tport& port(){ return FserialStream.port(); }
 		typename Tstream::Tstats& stats(){ return FserialStream.stats(); }
 		Tdhcp<Tvbus485ProtStream>& net(){ return Fnet; }
@@ -828,24 +937,23 @@ class TvbusSpikeSerialT : private vbusSpike::TserialStreamHolder<_Tport>,
 		dtypes::uint32 echoes(){ return Fechoes; }
 
 	private:
-		/** device (re)opened: dhcp from the start, the old address may be taken by now */
+		/** stream (re)connected: dhcp from the start, the old address may be taken by now */
 		Tevent FevOpened;
-		dtypes::uint32 Fsent = 0;		//messages handed to the stream
-		bool FrestartOnOpen = true;
 		dtypes::uint32 FdroppedNoAddr = 0;
 		dtypes::uint32 Fechoes = 0;
 
 	protected:
 		/**
-		 * without an address (dhcp not done yet) only dhcp messages go out: anything else
-		 * would carry the broadcast address as source (the client tries again later)
+		 * without an address (dhcp not done yet) only dhcp messages and error answers go
+		 * out (a module answers a probe on port FF without an address as well): a request
+		 * of the client would carry the broadcast address as source (it tries again later)
 		 */
 		void sendMessage(dtypes::uint8* _buf, int _size) override{
-			if (!Fnet.isMyAddressValid() && _buf[Tvbus485ProtStream::OFS_FUNC] > TvbusProtocoll::dhcp_lastFunc){
+			auto func = _buf[Tvbus485ProtStream::OFS_FUNC];
+			if (!Fnet.isMyAddressValid() && func > TvbusProtocoll::dhcp_lastFunc && func != TvbusProtocoll::func_error){
 				FdroppedNoAddr++;
 				return;
 			}
-			Fsent++;
 			FserialStream.send(_buf,_size);
 		}
 
@@ -877,12 +985,10 @@ class TvbusSpikeSerialT : private vbusSpike::TserialStreamHolder<_Tport>,
 		void exec_applyToNet(Tevent* _ev) override { (void)_ev; }
 
 		void execute(Tevent* _ev) override {
-			//open() before anything was sent: the dhcp request of the start is still to
-			//come, a restart would send a second one (and cost the server an address);
-			//every later open (reopen after a loss) restarts
+			//connected (also again after a loss): nothing went out before (the stream
+			//drops it), the dhcp request of the start included
 			if (_ev == &FevOpened){
-				if (FrestartOnOpen) Fnet.restart();
-				FrestartOnOpen = true;
+				Fnet.restart();
 				return;
 			}
 			Tbase::execute(_ev);
