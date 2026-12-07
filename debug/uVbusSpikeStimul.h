@@ -55,7 +55,7 @@ class TvbusStimulSpike : public TvbusSpike485{
 				static const TprotStream::t_prot_addr servAddr = 0x06;
 				static const TprotStream::t_prot_addr clientAddr = 0x05;
 
-				dtypes::uint32 uint32Val = 1;
+				//dtypes::uint32 uint32Val = 1;	// only used by the commented-out cases below
 				switch(stimul_status){
 					case 0:
 						//first give an ID per dhcp set
