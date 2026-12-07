@@ -32,6 +32,30 @@ class Tdns{
 			(void)_parent; (void)_token; (void)_path;
 			return TvbusProtocoll::err_invalidPath;
 		}
+		/**
+		 * a token "first-last" that is no name of _parent: split at a '-' (from the right,
+		 * the longest existing name first) where both parts are entries of _parent
+		 * @return false if there is no such '-'; else _firstIdx and the name _last
+		 */
+#if SDDS_DYNAMIC_TREE
+		static bool rangeAtDash(TmenuHandle* _parent, TsubStringRef& _token, t_path_entry& _firstIdx, TsubStringRef& _last){
+			const char* n = _token.c_str();
+			int len = _token.length();
+			for (int k = len-1; k > 0; k--){
+				if (n[k] != '-' || k+1 >= len) continue;
+				Tdescr* first = nullptr;
+				Tdescr* last = nullptr;
+				int i = _parent->find(TsubStringRef(n,k),first);
+				_parent->find(TsubStringRef(n+k+1,len-k-1),last);
+				if (!first || !last) continue;
+				_firstIdx = static_cast<t_path_entry>(i);
+				_last = TsubStringRef(n+k+1,len-k-1);
+				return true;
+			}
+			return false;
+		}
+#endif
+
 	public:
 		void handleDnsReq(TprotStream& _msg,  TmenuHandle* _root){
 			Tport clientPort = 0;
@@ -53,16 +77,24 @@ class Tdns{
 			_msg.writeVal(length);
 			_msg.move(length*sizeof(t_path_entry));
 
+			/*
+			 * '-' marks a range "first-last" (sub/a-c: entries a to c of sub), but names of a
+			 * dynamic tree may contain '-' as well (alias "moto485h-001266"): there the
+			 * tokenizer keeps '-' in the names, a name that does not exist is split at a '-'
+			 * (rangeAtDash); a static tree splits at '-' as before
+			 */
 			TsubStringRef pathStr = _msg.getText();
-			Tokenizer<TsubStringRef> t(pathStr);
+			Tokenizer<TsubStringRef> t(pathStr,!sdds::DASH_IN_NAMES);
 			if (!t.hasNext()) return _msg.buildErrMsg(TvbusProtocoll::err_invalidPath,clientPort);
 			
 			bool firstItemFound = false;
+			TsubStringRef lastToken;		//the last entry of a range
 			switch(pathStr.curr()){
 				case '-' :
 					firstItemFound = true;
 					_msg.setWritePos(_msg.writePos()-1*sizeof(t_path_entry));
-					t.next();
+					pathStr.next();		//the '-'
+					lastToken = t.next();
 					break;
 				case '/' : t.next();
 					/* fall through */
@@ -82,10 +114,22 @@ class Tdns{
 				do{
 					auto token = t.next();
 					t_path_entry idx = parent->find(token,d);
-					if (!d) return _msg.buildErrMsg(missingError(parent,token,pathStr),clientPort);
+					if (!d){
+#if SDDS_DYNAMIC_TREE
+						//the whole name may still come: no split before the level is loaded
+						if (!parent->childrenPending() && rangeAtDash(parent,token,idx,lastToken)){
+							_msg.writeVal(idx);
+							firstItemFound = true;
+							break;
+						}
+#endif
+						return _msg.buildErrMsg(missingError(parent,token,pathStr),clientPort);
+					}
 					_msg.writeVal(idx);
+					//static tree: '-' is a separator, the range ends with the next name
 					if (t.curr() == '-'){
 						firstItemFound = true;
+						lastToken = t.next();
 						break;
 					}
 					if (!d->isStruct()) break;
@@ -95,9 +139,8 @@ class Tdns{
 			
 			//sub/subsub-var
 			if (firstItemFound){
-				auto token = t.next();
-				t_path_entry idx = parent->find(token,d);
-				if (!d) return _msg.buildErrMsg(missingError(parent,token,pathStr),clientPort);
+				t_path_entry idx = parent->find(lastToken,d);
+				if (!d) return _msg.buildErrMsg(missingError(parent,lastToken,pathStr),clientPort);
 				_msg.setReadPos(_msg.writePos()-sizeof(t_path_entry));
 				t_path_entry firstIdx = 0;
 				_msg.readVal(firstIdx);

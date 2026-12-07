@@ -1354,12 +1354,23 @@ namespace vbusSpike{
 						}
 						return;
 					}
+					//names may contain '-' (alias "moto485h-001266"): the whole name first; else
+					//the name in front of a '-' (a range "first-last" starts there), from the right
 					int n = 0;
-					while (n < _len && _rest[n] != '/' && _rest[n] != '-' && _rest[n] != '.' && _rest[n] != '=' && _rest[n] != '?') n++;
+					while (n < _len && _rest[n] != '/' && _rest[n] != '.' && _rest[n] != '=' && _rest[n] != '?') n++;
 					if (n == 0) return;
-					TsubStringRef name(_rest,n);
-					Tdescr* d = _s->find(name);
-					if (!d || !d->isStruct()) return;
+					Tdescr* d = _s->find(TsubStringRef(_rest,n));
+					if (!d){
+						int k = n-1;
+						for (; k > 0; k--){
+							if (_rest[k] != '-') continue;
+							d = _s->find(TsubStringRef(_rest,k));
+							if (d) break;
+						}
+						if (!d || !d->isStruct()) return;
+						n = k;		//the path ends with this struct (a range in it follows)
+					}
+					if (!d->isStruct()) return;
 					_s = static_cast<sdds::dyn::TdynStruct*>(static_cast<Tstruct*>(d)->value());
 					if (n < _len && _rest[n] == '/'){
 						_rest += n+1;
