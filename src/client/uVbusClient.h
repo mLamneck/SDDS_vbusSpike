@@ -30,7 +30,8 @@
  *   (sdds::requestPath, e.g. a dns request to the mirror) is loaded along by itself up
  *   to the struct it ends with. A server port nobody needs any more (no link) is taken
  *   over by the next connection to the same member: a menu opened level by level and
- *   observed afterwards goes over one port. A struct with observers gets a link over
+ *   observed afterwards goes over one port; a link is closed (with its port) as soon as
+ *   its last observer is gone. A struct with observers gets a link over
  *   the range of all observers; link time: on change if one observer wants it (or has no wish), else
  *   the shortest timed wish; entries with limitUpdate get their own timed link.
  *   Strings get their own link while observed, written over it in pieces.
@@ -85,8 +86,9 @@ namespace vbusSpike{
 		 */
 		static constexpr int MEMBER_SETTLE = 9000;
 		/**
-		 * a server port nobody needs any more (level loaded, last observer gone) stays
-		 * open this long: who opens a struct usually observes it right after
+		 * a server port nobody needs any more after loading a level stays open this
+		 * long: who opens a struct usually observes it right after (a port with a link
+		 * is closed as soon as the last observer is gone)
 		 */
 		static constexpr int PORT_LINGER = 5000;
 	};
@@ -1150,13 +1152,14 @@ namespace vbusSpike{
 				}
 
 				if (_c.serverPort){
-					//not needed any more: keep the port (and a link) open for a while
-					if (!_c.lingering){
+					//not needed any more: a link is closed at once (it keeps the server
+					//sending), a port without one (types loaded) stays open for a while
+					if (_c.linkTime == NO_LINK && !_c.lingering){
 						_c.lingering = true;
 						_c.lingerStart = now();
 					}
 					auto left = Ttiming::PORT_LINGER - static_cast<int>(static_cast<dtypes::TtickCount_signed>(now() - _c.lingerStart));
-					if (left > 0){
+					if (_c.linkTime == NO_LINK && left > 0){
 						_c.ev.setTimeEvent(left);
 						return;
 					}
