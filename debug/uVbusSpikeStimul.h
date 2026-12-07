@@ -28,6 +28,7 @@ class TvbusStimulSpike : public TvbusSpike485{
 		TvbusStimulSpike(TmenuHandle& _root, TuartBase* _stream) 
 			: TvbusSpike485(_root,_stream)
 		{
+				Fnet.simulationStart();
 				FevStimul.setOwner(this);
 				FevStimul.setPriority(2);
 				FevStimul.signal();

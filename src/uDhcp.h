@@ -112,6 +112,20 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 
 	public:
 		Taddr myAddr(){ return Taddr(FmyAddr); }
+		/** name on the bus (default: serial number), e.g. the program name on a PC */
+		void setAlias(const char* _alias){ alias = _alias; }
+
+		/**
+		 * start again without an address, as after a reset: for a node that was off the
+		 * bus (PC: USB module plugged in or back). Its old address may belong to another
+		 * node by now, and a module that sees its own address as source reboots.
+		 */
+		void restart(){
+			FmyAddr = TprotStream::ADDR_BROADCAST().raw();
+			Faddresses = TaddrList<64>();
+			resetDhcpServer();
+			FclientTimer.setTimeEvent(1);
+		}
 
 		void init(Tthread* _thread){			
 			initEvent(FclientTimer,_thread);
@@ -120,7 +134,16 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 			FclientTimer.signal();
 			setMsgRequest(&FserverTimer,true);
 			resetDhcpServer();
+		}
+
 #if MARKI_DEBUG_PLATFORM == 1
+		/**
+		 * shortcut for the PC simulation with the stimulus (TvbusStimulSpike): the first
+		 * spike that calls this becomes dhcp server at once, every further one waits 20 s.
+		 * A spike on a real bus (TvbusSpikeSerialT) does not call it and starts like a
+		 * module: dhcp request at once, server decision after 0.5..1.2 s.
+		 */
+		void simulationStart(){
 			static bool __first_dhcp = true;
 			if (__first_dhcp){
 				FserverTimer.setTimeEvent(100);
@@ -130,8 +153,8 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 				FclientTimer.setTimeEvent(20000);
 				FserverTimer.setTimeEvent(20000);
 			}
-#endif
 		}
+#endif
 
 		/****************************************************
 		 * helper functions

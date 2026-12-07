@@ -347,7 +347,8 @@ class TvbusProtStream : public sdds::memUtils::TbufferStream{
 				if (!hasSpaceFor(strLen+1)) return false;
 				Fbuffer[FwritePos++] = strLen;
 			}
-			memcpy(&Fbuffer[FwritePos],_str,strLen);
+			//the string may come from the same buffer (answer built over the request)
+			memmove(&Fbuffer[FwritePos],_str,strLen);
 			FwritePos += strLen;
 			return true;
 		}
