@@ -60,7 +60,16 @@ class TaddrList {
 };
 
 
-template <class TprotStream>
+/**
+ * @brief dhcp on the bus: own address, keepalives, server role (shared by all nodes)
+ *
+ * @tparam QUERY_AFTER_SET true: after getting the address by dhcp_set, ask everybody once
+ * 		for a keepalive (query), so that a client knows the members at once and not only
+ * 		with their next keepalive (every 8 s) - like TvbusNetMember after applying to the
+ * 		net on UDP. A PC on the bus (TvbusSpikeSerialT) uses it; modules don't (default,
+ * 		no code).
+ */
+template <class TprotStream, bool QUERY_AFTER_SET = false>
 class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 	Tmeta meta() override { return Tmeta{TYPE_ID,0,"dhcpServer"}; }
 	public:
@@ -102,6 +111,7 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 				bool idsCollected : 1;
 				TtimeoutType timeoutType : 2;
 				dtypes::uint8 queryCnt: 2;
+				bool queryPending : 1;		//QUERY_AFTER_SET: sent before the next keepalive
 		} Fstatus;
 
 		sdds_struct(
@@ -206,6 +216,7 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 			if (isMyAlias(_msg)){
 				FmyAddr = setAddr.raw();
 				Faddresses.store(FmyAddr);
+				if (QUERY_AFTER_SET) Fstatus.queryPending = true;
 				FclientTimer.setTimeEvent(1);
 			}
 		}
@@ -383,6 +394,12 @@ class Tdhcp : public TmenuHandle, public TcommThread<TcommThreadDefs::ID_DHCP>{
 
 		void execute(Tevent* _ev, TprotStream& _ps){
  			if (_ev == &FclientTimer){
+				if (QUERY_AFTER_SET && Fstatus.queryPending){
+					Fstatus.queryPending = false;
+					buildQuery(_ps);
+					FclientTimer.setTimeEvent(1);		//the keepalive next
+					return;
+				}
 				buildServerRequestOrKeepAlive(_ps);
 				int timeout = isMyAddressValid() ? KEEP_ALIVE_TIME : SERVER_REQUEST_TIME;  
 				FclientTimer.setTimeEvent(timeout);

@@ -16,7 +16,8 @@
  *   spike.open("MPIC VBUS Connector");        // device description (or a part of it)
  *
  * The PC gets its bus address by DHCP like a module (Tdhcp); the alias names it in the
- * dhcp request and in the keepalives. Every time the stream gets connected (USB module
+ * dhcp request and in the keepalives; after getting its address from a module it asks
+ * everybody once for a keepalive (Tdhcp<..,true>). Every time the stream gets connected (USB module
  * answered the probe, also after a loss) dhcp starts again without an address. A client part (vbusSpike::TvbusClient) works as on
  * UDP, e.g. with a mirror of all modules:
  *
@@ -888,10 +889,11 @@ namespace vbusSpike{
  */
 template <class _Tport, class _Tclient = vbusSpike::TnoClient<Tvbus485ProtStream>>
 class TvbusSpikeSerialT : private vbusSpike::TserialStreamHolder<_Tport>,
-	public TvbusSpikeBase<Tvbus485ProtStream,vbusSpike::TserialMessageStream<_Tport>,Tdhcp<Tvbus485ProtStream>,_Tclient>
+	public TvbusSpikeBase<Tvbus485ProtStream,vbusSpike::TserialMessageStream<_Tport>,Tdhcp<Tvbus485ProtStream,true>,_Tclient>
 {
 	typedef vbusSpike::TserialMessageStream<_Tport> Tstream;
-	typedef TvbusSpikeBase<Tvbus485ProtStream,Tstream,Tdhcp<Tvbus485ProtStream>,_Tclient> Tbase;
+	typedef Tdhcp<Tvbus485ProtStream,true> Tnet;		//query after dhcp_set
+	typedef TvbusSpikeBase<Tvbus485ProtStream,Tstream,Tnet,_Tclient> Tbase;
 	using vbusSpike::TserialStreamHolder<_Tport>::FserialStream;
 	using Tbase::Fnet;
 	using Tbase::TYPE_ID;
@@ -930,7 +932,7 @@ class TvbusSpikeSerialT : private vbusSpike::TserialStreamHolder<_Tport>,
 		void setProbe(bool _probe){ FserialStream.setProbe(_probe); }
 		_Tport& port(){ return FserialStream.port(); }
 		typename Tstream::Tstats& stats(){ return FserialStream.stats(); }
-		Tdhcp<Tvbus485ProtStream>& net(){ return Fnet; }
+		Tnet& net(){ return Fnet; }
 		/** messages not sent because the own address was not there yet */
 		dtypes::uint32 droppedNoAddress(){ return FdroppedNoAddr; }
 		/** own messages that came back from the bus and were dropped */
