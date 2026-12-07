@@ -16,8 +16,9 @@
  *   spike.open("MPIC VBUS Connector");        // device description (or a part of it)
  *
  * The PC gets its bus address by DHCP like a module (Tdhcp); the alias names it in the
- * dhcp request and in the keepalives. Every time the device is opened (also after a
- * loss) dhcp starts again without an address. A client part (vbusSpike::TvbusClient) works as on
+ * dhcp request and in the keepalives. Every time the device is opened after something
+ * was sent (device missing at the start, lost and back) dhcp starts again without an
+ * address. A client part (vbusSpike::TvbusClient) works as on
  * UDP, e.g. with a mirror of all modules:
  *
  *   typedef vbusSpike::TvbusClient<Tvbus485ProtStream,32,32> TbusClient;
@@ -805,10 +806,16 @@ class TvbusSpikeSerialT : private vbusSpike::TserialStreamHolder<_Tport>,
 		 * @return device opened right now (else: port().lastError())
 		 */
 		template <class... Targs>
-		bool open(Targs... _args){ return FserialStream.open(_args...); }
+		bool open(Targs... _args){
+			FrestartOnOpen = Fsent > 0;
+			return FserialStream.open(_args...);
+		}
 #ifndef _WIN32
 		/** TserialPort only: an open file descriptor (test: one side of a pty) */
-		bool openFd(int _fd){ return FserialStream.openFd(_fd); }
+		bool openFd(int _fd){
+			FrestartOnOpen = Fsent > 0;
+			return FserialStream.openFd(_fd);
+		}
 #endif
 		void close(){ FserialStream.close(); }
 		bool isOpen(){ return FserialStream.isOpen(); }
@@ -823,6 +830,8 @@ class TvbusSpikeSerialT : private vbusSpike::TserialStreamHolder<_Tport>,
 	private:
 		/** device (re)opened: dhcp from the start, the old address may be taken by now */
 		Tevent FevOpened;
+		dtypes::uint32 Fsent = 0;		//messages handed to the stream
+		bool FrestartOnOpen = true;
 		dtypes::uint32 FdroppedNoAddr = 0;
 		dtypes::uint32 Fechoes = 0;
 
@@ -836,6 +845,7 @@ class TvbusSpikeSerialT : private vbusSpike::TserialStreamHolder<_Tport>,
 				FdroppedNoAddr++;
 				return;
 			}
+			Fsent++;
 			FserialStream.send(_buf,_size);
 		}
 
@@ -867,8 +877,12 @@ class TvbusSpikeSerialT : private vbusSpike::TserialStreamHolder<_Tport>,
 		void exec_applyToNet(Tevent* _ev) override { (void)_ev; }
 
 		void execute(Tevent* _ev) override {
+			//open() before anything was sent: the dhcp request of the start is still to
+			//come, a restart would send a second one (and cost the server an address);
+			//every later open (reopen after a loss) restarts
 			if (_ev == &FevOpened){
-				Fnet.restart();
+				if (FrestartOnOpen) Fnet.restart();
+				FrestartOnOpen = true;
 				return;
 			}
 			Tbase::execute(_ev);
