@@ -365,6 +365,7 @@ namespace vbusSpike{
 			typedef FT_STATUS (VBUS_D2XX_API *Tread)(FT_HANDLE, void*, DWORD32, void*);
 			typedef FT_STATUS (VBUS_D2XX_API *Twrite)(FT_HANDLE, const void*, DWORD32, void*);
 			typedef FT_STATUS (VBUS_D2XX_API *TgetQueueStatus)(FT_HANDLE, void*);
+			typedef FT_STATUS (VBUS_D2XX_API *TsetEventNotification)(FT_HANDLE, DWORD32, void*);
 #undef VBUS_D2XX_API
 
 			static constexpr FT_STATUS FT_OK = 0;
@@ -375,6 +376,7 @@ namespace vbusSpike{
 			static constexpr DWORD32 FT_LIST_BY_INDEX = 0x40000000;
 			static constexpr DWORD32 FT_PURGE_RX = 1;
 			static constexpr DWORD32 FT_PURGE_TX = 2;
+			static constexpr DWORD32 FT_EVENT_RXCHAR = 1;
 
 			Topen open = nullptr;
 			TopenEx openEx = nullptr;
@@ -390,6 +392,7 @@ namespace vbusSpike{
 			Tread read = nullptr;
 			Twrite write = nullptr;
 			TgetQueueStatus getQueueStatus = nullptr;
+			TsetEventNotification setEventNotification = nullptr;	//bound on Windows only
 
 			/** e.g. "FT_DEVICE_NOT_OPENED (3)": the name from the FT_STATUS enum in ftd2xx.h */
 			static std::string statusText(FT_STATUS _s){
@@ -451,6 +454,9 @@ namespace vbusSpike{
 				ok &= bind(read,"FT_Read");
 				ok &= bind(write,"FT_Write");
 				ok &= bind(getQueueStatus,"FT_GetQueueStatus");
+#ifdef _WIN32
+				ok &= bind(setEventNotification,"FT_SetEventNotification");
+#endif
 				return ok;
 			}
 	};
@@ -461,9 +467,19 @@ namespace vbusSpike{
 	 * Settings as in the old vUsbHost (uFTDI2xx.pas): reset, latency timer 2 ms,
 	 * 921600 baud; plus 8N1 without flow control. Linux: the kernel driver ftdi_sio must
 	 * not hold the device (rmmod ftdi_sio or unbind it), otherwise FT_Open fails.
+	 *
+	 * Windows: read() never blocks in FT_Read. With a blocking FT_Read in the receiver
+	 * thread, an FT_Write of the sending thread seemed to wait until that FT_Read
+	 * returned (up to its timeout, often several times in a row; seen in a trace, the
+	 * library is not documented to do so): answers of the bus came 100..750 ms late. read() waits for the event of
+	 * FT_SetEventNotification (FT_EVENT_RXCHAR) instead and then reads only the bytes
+	 * that are there. Linux (libftd2xx) does not have this problem: blocking FT_Read.
 	 */
 	class Td2xxPort{
 			Td2xxLib::FT_HANDLE Fh = nullptr;
+#ifdef _WIN32
+			HANDLE FrxEvent = nullptr;		//auto reset, set by the library on received bytes
+#endif
 			std::string Fdescr;
 			int Fbaud = 921600;
 			int FreadTimeout = 100;
@@ -540,15 +556,27 @@ namespace vbusSpike{
 					&& check(lib->setLatencyTimer(Fh,2),"latency timer")
 					&& check(lib->setTimeouts(Fh,static_cast<dtypes::uint32>(FreadTimeout),1000),"timeouts")
 					&& check(lib->purge(Fh,Td2xxLib::FT_PURGE_RX | Td2xxLib::FT_PURGE_TX),"purge");
+#ifdef _WIN32
+				if (ok){
+					FrxEvent = CreateEventA(nullptr,FALSE,FALSE,nullptr);
+					if (!FrxEvent){ FlastError = "CreateEvent failed"; ok = false; }
+					else ok = check(lib->setEventNotification(Fh,Td2xxLib::FT_EVENT_RXCHAR,FrxEvent),"event notification");
+				}
+#endif
 				if (!ok){ close(); return false; }
 				return true;
 			}
 
 			void close(){
-				if (!Fh) return;
-				auto lib = Td2xxLib::get();
-				if (lib) lib->close(Fh);
-				Fh = nullptr;
+				if (Fh){
+					auto lib = Td2xxLib::get();
+					if (lib) lib->close(Fh);
+					Fh = nullptr;
+				}
+#ifdef _WIN32
+				//after FT_Close: the library does not set it any more
+				if (FrxEvent){ CloseHandle(FrxEvent); FrxEvent = nullptr; }
+#endif
 			}
 
 			bool isOpen(){ return Fh != nullptr; }
@@ -557,28 +585,55 @@ namespace vbusSpike{
 
 			/** read() with another timeout (probe) */
 			int readFor(dtypes::uint8* _buf, int _size, int _timeout){
+#ifdef _WIN32
+				return readWait(_buf,_size,_timeout);
+#else
 				auto lib = Td2xxLib::get();
 				if (!Fh || !lib) return -1;
 				lib->setTimeouts(Fh,static_cast<dtypes::uint32>(_timeout),1000);
 				int n = read(_buf,_size);
 				lib->setTimeouts(Fh,static_cast<dtypes::uint32>(FreadTimeout),1000);
 				return n;
+#endif
 			}
 
 			/** @return bytes read, 0 after the read timeout, -1 if the device is lost */
 			int read(dtypes::uint8* _buf, int _size){
+				return readWait(_buf,_size,FreadTimeout);
+			}
+
+		private:
+			/**
+			 * Windows: wait up to _timeout ms for the receive event, read what is there
+			 * (FT_Read returns at once). Linux: FT_Read waits for one byte up to the read
+			 * timeout set with FT_SetTimeouts (_timeout unused).
+			 */
+			int readWait(dtypes::uint8* _buf, int _size, int _timeout){
 				auto lib = Td2xxLib::get();
 				if (!Fh || !lib) return -1;
 				dtypes::uint64 avail = 0;
 				if (!check(lib->getQueueStatus(Fh,&avail),"queue status")) return -1;
 				dtypes::uint32 want = low32(avail);
+#ifdef _WIN32
+				if (want == 0){
+					//a byte between queue status and wait leaves the event set: no byte is missed
+					WaitForSingleObject(FrxEvent,static_cast<DWORD>(_timeout));
+					avail = 0;
+					if (!check(lib->getQueueStatus(Fh,&avail),"queue status")) return -1;
+					want = low32(avail);
+					if (want == 0) return 0;
+				}
+#else
+				(void)_timeout;
 				if (want == 0) want = 1;		//waits for one byte up to the read timeout
+#endif
 				if (want > static_cast<dtypes::uint32>(_size)) want = static_cast<dtypes::uint32>(_size);
 				dtypes::uint64 got = 0;
 				if (!check(lib->read(Fh,_buf,want,&got),"read")) return -1;
 				return static_cast<int>(low32(got));
 			}
 
+		public:
 			bool write(const dtypes::uint8* _buf, int _size){
 				auto lib = Td2xxLib::get();
 				if (!Fh || !lib) return false;
