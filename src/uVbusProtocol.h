@@ -24,14 +24,6 @@
 #endif
 
 /**
- * VBUS_STRING_BUFFER
- * 1: a string written over its link in pieces is collected in a buffer of the
- * 	connection (heap) and written to the node when it is complete: a lost piece leaves
- * 	the old value. 0: the pieces are put together in the node itself (no RAM); after a
- * 	lost piece the node keeps a part of the new value, unreported, until the next
- * 	complete write. Default: 1 on the PC, 0 elsewhere.
- */
-/**
  * VBUS_TRACE
  * 1: the spike can write one line per message sent or received (uVbusTrace.h); on
  * 	and off with the variable "trace" in its menu (start value: environment variable
@@ -45,6 +37,14 @@
 	#endif
 #endif
 
+/**
+ * VBUS_STRING_BUFFER
+ * 1: a string written over its link in pieces is collected in a buffer of the
+ * 	connection (heap) and written to the node when it is complete: a lost piece leaves
+ * 	the old value. 0: the pieces are put together in the node itself (no RAM); after a
+ * 	lost piece the node keeps a part of the new value, unreported, until the next
+ * 	complete write. Default: 1 on the PC, 0 elsewhere.
+ */
 #ifndef VBUS_STRING_BUFFER
 	#if MARKI_DEBUG_PLATFORM == 1
 		#define VBUS_STRING_BUFFER 1
