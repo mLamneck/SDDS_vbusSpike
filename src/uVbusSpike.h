@@ -168,7 +168,12 @@ class TvbusSpikeBase : public Tthread, public TmenuHandle
 
 			} else{
 				auto conn = Fconnections.getConnection(port,Fps.source());
-				if (!conn) return Fps.buildErrMsg(TvbusProtocoll::err_invalidPort,port);
+				if (!conn){
+					//never answer an error with an error: two spikes that both do not know
+					//the port would send err_invalidPort to each other without end
+					if (Fps.func() == TvbusProtocoll::func_error) return;
+					return Fps.buildErrMsg(TvbusProtocoll::err_invalidPort,port);
+				}
 
 				if (FdataServer.handleMessage(Fps,Froot,conn) == ThandleMessageRes::handled) return;
 				if (Fconnections.handleMessage(Fps,conn) == ThandleMessageRes::handled) return;
