@@ -368,6 +368,7 @@ namespace vbusSpike{
 #undef VBUS_D2XX_API
 
 			static constexpr FT_STATUS FT_OK = 0;
+			static constexpr FT_STATUS FT_DEVICE_NOT_OPENED = 3;
 			static constexpr DWORD32 FT_OPEN_BY_SERIAL_NUMBER = 1;
 			static constexpr DWORD32 FT_OPEN_BY_DESCRIPTION = 2;
 			static constexpr DWORD32 FT_LIST_NUMBER_ONLY = 0x80000000;
@@ -389,6 +390,21 @@ namespace vbusSpike{
 			Tread read = nullptr;
 			Twrite write = nullptr;
 			TgetQueueStatus getQueueStatus = nullptr;
+
+			/** e.g. "FT_DEVICE_NOT_OPENED (3)": the name from the FT_STATUS enum in ftd2xx.h */
+			static std::string statusText(FT_STATUS _s){
+				static const char* const names[] = {
+					"FT_OK", "FT_INVALID_HANDLE", "FT_DEVICE_NOT_FOUND", "FT_DEVICE_NOT_OPENED",
+					"FT_IO_ERROR", "FT_INSUFFICIENT_RESOURCES", "FT_INVALID_PARAMETER",
+					"FT_INVALID_BAUD_RATE", "FT_DEVICE_NOT_OPENED_FOR_ERASE",
+					"FT_DEVICE_NOT_OPENED_FOR_WRITE", "FT_FAILED_TO_WRITE_DEVICE",
+					"FT_EEPROM_READ_FAILED", "FT_EEPROM_WRITE_FAILED", "FT_EEPROM_ERASE_FAILED",
+					"FT_EEPROM_NOT_PRESENT", "FT_EEPROM_NOT_PROGRAMMED", "FT_INVALID_ARGS",
+					"FT_NOT_SUPPORTED", "FT_OTHER_ERROR", "FT_DEVICE_LIST_NOT_READY"
+				};
+				const char* name = _s < sizeof(names)/sizeof(names[0]) ? names[_s] : "unknown status";
+				return std::string(name) + " (" + std::to_string(_s) + ")";
+			}
 
 			/** the library, loaded on first use; nullptr if it is not there */
 			static Td2xxLib* get(){
@@ -455,7 +471,11 @@ namespace vbusSpike{
 
 			bool check(Td2xxLib::FT_STATUS _s, const char* _what){
 				if (_s == Td2xxLib::FT_OK) return true;
-				FlastError = std::string("FTDI ") + _what + " failed (status " + std::to_string(_s) + ")";
+				FlastError = std::string("FTDI ") + _what + " failed: " + Td2xxLib::statusText(_s);
+#ifndef _WIN32
+				if (_s == Td2xxLib::FT_DEVICE_NOT_OPENED)
+					FlastError += " - device in use, or held by the kernel driver ftdi_sio (rmmod ftdi_sio)";
+#endif
 				return false;
 			}
 
