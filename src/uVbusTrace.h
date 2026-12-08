@@ -9,7 +9,8 @@
  *
  * Time: time of day on the PC, else time since the start. The text of a dns request
  * is shown in quotes after the hex bytes of its binary part.
- * Built without printf (works on every platform); written with debug::write.
+ * Built without printf (works on every platform); written with debug::write, or given
+ * to the function set with setOutput (e.g. a trace area on a console screen).
  * A first step: a general logging concept (levels, targets, per component) is open.
  */
 
@@ -21,6 +22,18 @@
 
 namespace vbusSpike{
 namespace trace{
+
+	/** receives one finished line (without line end), in the thread of the spike */
+	typedef void (*Toutput)(const char* _line);
+
+	/** the output set with setOutput, nullptr: debug::write */
+	inline Toutput& output(){
+		static Toutput o = nullptr;
+		return o;
+	}
+
+	/** send the trace lines of all spikes to _output (nullptr: back to debug::write) */
+	inline void setOutput(Toutput _output){ output() = _output; }
 
 	/** a line being built, cut at its end */
 	class Tline{
@@ -183,7 +196,10 @@ namespace trace{
 				l.put('"');
 			}
 		}
-		debug::write("%s\n",l.c_str());
+		if (output())
+			output()(l.c_str());
+		else
+			debug::write("%s\n",l.c_str());
 	}
 
 }
