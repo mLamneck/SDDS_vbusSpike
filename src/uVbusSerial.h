@@ -803,7 +803,8 @@ namespace vbusSpike{
 			 * and by the scheduler thread (send: txErrors, notConnected), read from anywhere
 			 */
 			struct Tstats{
-				std::atomic<dtypes::uint32> frames{0};		//messages passed on
+				std::atomic<dtypes::uint32> frames{0};		//messages passed on (all of the bus, not only ours)
+				std::atomic<dtypes::uint32> txFrames{0};	//messages written to the port
 				std::atomic<dtypes::uint32> frameErrors{0};	//checksum, too short, too long
 				std::atomic<dtypes::uint32> acks{0};		//single 0x86
 				std::atomic<dtypes::uint32> overruns{0};	//all buffers full, message dropped
@@ -1104,7 +1105,9 @@ namespace vbusSpike{
 					return;
 				}
 				std::lock_guard<std::mutex> lock(FportMutex);
-				if (!Fport.write(frame,len))
+				if (Fport.write(frame,len))
+					Fstats.txFrames++;
+				else
 					Fstats.txErrors++;
 			}
 	};

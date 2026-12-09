@@ -192,8 +192,16 @@ namespace vbusSpike{
 				dtypes::uint8 data[_msgSize];
 			};
 
+			/** counters for diagnosis; rx: receiver thread, tx: scheduler thread */
+			struct Tstats{
+				std::atomic<dtypes::uint32> rxFrames{0};	//datagrams received
+				std::atomic<dtypes::uint32> txFrames{0};	//datagrams sent
+				std::atomic<dtypes::uint32> txErrors{0};	//sendto failed
+			};
+
 		private:
 			TudpSocket Fsocket;
+			Tstats Fstats;
 			TmessageBufferRX FrxBuffers[_nRxBuffers];
 			int FrxRead = 0;		//next buffer to be read by the spike (spike thread only)
 			int FrxWrite = 0;		//next buffer to be filled (receiver thread only)
@@ -218,6 +226,7 @@ namespace vbusSpike{
 					if (n <= 0) continue;
 					buf.length.store(static_cast<dtypes::uint16>(n));
 					FrxWrite = (FrxWrite + 1) % _nRxBuffers;
+					Fstats.rxFrames++;
 					FevReceived.signal();
 				}
 			}
@@ -237,6 +246,7 @@ namespace vbusSpike{
 			}
 
 			TudpSocket& socket(){ return Fsocket; }
+			Tstats& stats(){ return Fstats; }
 
 			void begin(Tevent* _rx, Tevent* _txIdle){
 				(void)_txIdle;		//sending never makes the spike wait
@@ -265,7 +275,10 @@ namespace vbusSpike{
 
 			/** a datagram is done with sendto: no txIdle, the spike never waits */
 			void send(const TudpAddr& _dest, const dtypes::uint8* _buf, int _size){
-				Fsocket.sendTo(_dest,_buf,_size);
+				if (Fsocket.sendTo(_dest,_buf,_size))
+					Fstats.txFrames++;
+				else
+					Fstats.txErrors++;
 			}
 	};
 
@@ -327,6 +340,7 @@ class TvbusSpikeUdpT : private vbusSpike::TvbusUdpStreamHolder,
 
 		bool isOpen(){ return FudpStream.socket().isOpen(); }
 		dtypes::uint16 port(){ return FudpStream.socket().port(); }
+		vbusSpike::TvbusUdpStream::Tstats& stats(){ return FudpStream.stats(); }
 		vbusSpike::TvbusUdpNet& net(){ return Fnet; }
 
 	protected:
