@@ -104,7 +104,7 @@ namespace vbusSpike{ namespace host{
 			bool open(const char* _device) override {
 				Ferror.clear();
 				Fport = _device;
-				if (serialByDescription && strncmp(_device,"/dev/",5) != 0){
+				if (serialByDescription && _device[0] != '/'){
 					Fport = findSerialByDescription(_device);
 					if (Fport.empty()){
 						Ferror = std::string("no serial port for \"") + _device + "\"";
@@ -212,9 +212,9 @@ namespace vbusSpike{ namespace host{
 				};
 			}
 
-			/** "/dev/..." and "COMn" are serial ports, everything else a D2XX description */
+			/** paths ("/dev/...", also links like /tmp/vbusDevice) and "COMn" are serial ports, everything else a D2XX description */
 			static TportKind::e portKind(const char* _device){
-				if (strncmp(_device,"/dev/",5) == 0)
+				if (_device[0] == '/')
 					return TportKind::e::serial;
 				if (strncmp(_device,"COM",3) == 0 && _device[3] >= '0' && _device[3] <= '9')
 					return TportKind::e::serial;
@@ -441,7 +441,7 @@ namespace vbusSpike{ namespace host{
 	};
 
 	/**
-	 * the kind of port for _device: "/dev/..." and "COMn" are serial ports, others D2XX
+	 * the kind of port for _device: paths ("/dev/...") and "COMn" are serial ports, others D2XX
 	 * descriptions. Linux: D2XX needs libftd2xx and the device free of ftdi_sio; if it
 	 * cannot be opened, but the device is there as a serial port, that is taken (same
 	 * description). Opens and closes the D2XX device for the test.
