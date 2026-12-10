@@ -32,7 +32,8 @@ namespace com7{
     		return b;
     }
 
-    Tres decrypt(const void* in, uint8 _inLen, void* out, uint8 _outSize){
+    //inline: defined in a header, included by more than one source file of a program
+    inline Tres decrypt(const void* in, uint8 _inLen, void* out, uint8 _outSize){
     		if (_inLen < 3) return decryptErrs::INP_TOO_SHORT;
         if (_outSize < _inLen) return decryptErrs::OUTBUF_SMALL;    //toDo calculate corret size but this one is safe
 
@@ -71,7 +72,7 @@ namespace com7{
         static const Tres OUTBUF_SMALL = -2;
     }
 
-    Tres encrypt(const void* _in, uint8 _inLen, void* _out, uint8 _outSize){
+    inline Tres encrypt(const void* _in, uint8 _inLen, void* _out, uint8 _outSize){
         if (_inLen < 1) return encryptErrs::INP_TOO_SHORT;
         if (_inLen + _inLen/7 + 2 > _outSize) return encryptErrs::OUTBUF_SMALL;
 
